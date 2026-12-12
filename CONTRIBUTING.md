@@ -32,6 +32,12 @@ bun install
 
 Run all of them before opening a pull request.
 
+### Optional suite
+
+| Suite | How to run |
+|---|---|
+| 🧾 fatoora-kit reconciliation | Clone [fatoora-kit](https://github.com/mi3lix9/fatoora-kit) next to this repo (`../fatoora-kit`) and run `bun install` in it, or point `FATOORA_KIT_DIR` at a clone. `bun run test test/fatoora` then checks every golden case and 395 refunds against fatoora-kit's own totals. Skipped without a clone |
+
 ## 🧭 Project layout
 
 | Path | Contents |

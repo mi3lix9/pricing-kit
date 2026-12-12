@@ -4,10 +4,9 @@
  * must equal ours to the halala.
  *
  * fatoora-kit is not on npm. Point `FATOORA_KIT_DIR` at a clone with `bun install` done (default:
- * ~/work/pricing-engine/refs/fatoora-kit); without one this file is skipped.
+ * a sibling checkout, ../fatoora-kit); without one this file is skipped.
  */
 import { existsSync } from "node:fs"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
@@ -16,7 +15,7 @@ import { Fatoora } from "../../src/fatoora.js"
 import { Money, Order, Pricing, Quantity, Tax, Taxes } from "../../src/index.js"
 import { toInput } from "../golden/adapter.js"
 
-const dir = process.env.FATOORA_KIT_DIR ?? join(homedir(), "work/pricing-engine/refs/fatoora-kit")
+const dir = process.env.FATOORA_KIT_DIR ?? join(import.meta.dirname, "../../../fatoora-kit")
 const present = existsSync(join(dir, "src/index.ts")) && existsSync(join(dir, "node_modules"))
 if (!present) console.warn(`fatoora reconciliation skipped: no fatoora-kit clone with node_modules at ${dir} (set FATOORA_KIT_DIR)`)
 
