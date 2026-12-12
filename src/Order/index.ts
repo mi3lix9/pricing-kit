@@ -8,7 +8,7 @@ import * as Engine from "../Engine.js"
 import { InvalidInput, issue } from "../Errors.js"
 import * as Pricing from "../Pricing.js"
 import * as Taxes from "../Taxes.js"
-import { Input, Priced } from "./Model.js"
+import { Input } from "./Model.js"
 
 export * from "./Model.js"
 
@@ -34,4 +34,3 @@ export const price = Effect.fn("Order.price")(function*(input: Input) {
   return yield* Effect.fromResult(Engine.compute(checked, { options, taxes }))
 })
 
-export type { Priced }

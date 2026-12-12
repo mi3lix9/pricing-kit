@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { allocate } from "../../src/internal/Allocate.ts"
-import * as R from "../../src/internal/Rational.ts"
+import { allocate } from "../../src/internal/Allocate.js"
+import * as R from "../../src/internal/Rational.js"
 
 describe("Rational.round", () => {
   const cases: ReadonlyArray<readonly [R.RoundingMode, ReadonlyArray<readonly [bigint, bigint, bigint]>]> = [

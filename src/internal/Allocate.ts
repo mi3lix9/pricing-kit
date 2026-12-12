@@ -2,7 +2,7 @@
  * Largest-remainder allocation. Ties go to the lowest stable id (plain code-unit
  * order), never to array position, so reordering input lines cannot move a cent.
  */
-import * as R from "./Rational.ts"
+import * as R from "./Rational.js"
 
 export interface Share {
   readonly id: string
