@@ -29,6 +29,14 @@ export const Line = Schema.Struct({
   tax: Schema.optionalKey(Tax),
   /** Defaults to `Pricing.Options.pricesIncludeTax`. */
   priceIncludesTax: Schema.optionalKey(Schema.Boolean),
+  /** What was sold, for rule matching and catalog lookup (Square catalog_object_id, commercetools product/variant). */
+  item: Schema.optionalKey(Schema.Struct({
+    id: Schema.String,
+    variant: Schema.optionalKey(Schema.String),
+    categories: Schema.optionalKey(Schema.Array(Schema.String))
+  })),
+  /** Free-form labels for rule matching; added to the catalog item's tags. */
+  tags: Schema.optionalKey(Schema.Array(Schema.String)),
   /** An item sold with another (a service attached to goods); carried for the invoice, not priced. */
   relatedTo: Schema.optionalKey(Schema.String),
   discounts: Schema.optionalKey(Schema.Array(Discount)),
@@ -39,6 +47,14 @@ export type Line = typeof Line.Type
 export const Input = Schema.Struct({
   currency: Currency,
   merchant: Schema.optionalKey(Schema.String),
+  /** Sales channel (`"pos"`, `"delivery"`, `"online"`): rule conditions and catalog price selection. */
+  channel: Schema.optionalKey(Schema.String),
+  customer: Schema.optionalKey(Schema.Struct({
+    id: Schema.optionalKey(Schema.String),
+    groups: Schema.optionalKey(Schema.Array(Schema.String))
+  })),
+  /** The instant to price at (re-pricing a past order). Defaults to the Effect `Clock`. */
+  at: Schema.optionalKey(Schema.DateTimeUtc),
   /** `"preview"` allows an empty cart; `"checkout"` (default) does not. */
   mode: Schema.optionalKey(Schema.Literals(["checkout", "preview"])),
   lines: Schema.Array(Line),
