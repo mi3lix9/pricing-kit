@@ -1,0 +1,146 @@
+# Taxes
+
+```ts
+import { Effect } from "effect"
+import { Currency, Order, Preset, Tax, Taxes } from "pricing-kit"
+
+declare const input: Order.Input
+
+// KSA: prices include 15% VAT
+Order.price(input).pipe(Effect.provide(Preset.Ksa))
+
+// your own set, exclusive prices
+Order.price(input).pipe(Effect.provide(Taxes.layer([Tax.vat({ bps: 1500 })])))
+```
+
+## 🧾 Categories
+
+A `Tax` is a category and a rate in basis points. The categories are the UBL / ZATCA ones:
+
+| Category | Constructor | Rate | Meaning |
+|---|---|---|---|
+| `S` | `Tax.vat({ bps: 1500 })` | above 0 | Standard-rated |
+| `Z` | `Tax.zero(code?)` | 0 | Zero-rated |
+| `E` | `Tax.exempt(code?)` | 0 | Exempt |
+| `O` | `Tax.outOfScope(code?)` | 0 | Outside the scope of the tax |
+
+`code` is the exemption or reason code (`"VATEX-SA-35"`) for `Z`, `E` and `O`. It is carried to the result; pricing-kit does not validate it.
+
+Zero-rated, exempt and outside-scope never merge, even though all three are 0%. Each (category, rate) pair is its own bucket in `priced.taxes`, and the buckets are ordered by category then rate. A standard rate of 0, a nonzero rate on `Z`, `E` or `O`, a negative rate and an unknown category all fail (`tax.rateMismatch`, `tax.negativeRate`, `tax.category`).
+
+## 🧰 The `Taxes` service
+
+Taxes are policy, so they live in the context. They have **no safe default**: pricing without a tax set fails `TaxesNotConfigured` rather than silently changing money.
+
+| Layer | Meaning |
+|---|---|
+| `Preset.Ksa` | VAT 15%, prices include tax, `Asia/Riyadh`, half-up |
+| `Preset.ksa(patch)` | The same, with a deep patch over its options |
+| `Preset.Generic` | Default options, no taxes: every line without a `tax` is `O` at 0% |
+| `Taxes.layer([...])` | One tax set for every order |
+| `Taxes.none` | Price without taxes, on purpose |
+| `Taxes.make(load)` | A loader that runs for every order: one layer serves every merchant |
+| `Taxes.cached({ timeToLive })(layer)` | Cache a loader per merchant, channel and customer groups |
+| `Taxes.withTaxes(taxes)` / `Taxes.with` | One effect with another tax set |
+
+A line without its own `tax` gets the standard-rated (`S`) entry of the set; if there is none, the first entry; if the set is empty, `O`.
+
+```ts
+import { Effect } from "effect"
+import { Tax, Taxes } from "pricing-kit"
+
+// one layer, every branch
+export const branchTaxes = Taxes.make((query) =>
+  Effect.succeed(query.merchant === "uae-branch" ? [Tax.vat({ bps: 500 })] : [Tax.vat({ bps: 1500 })])
+)
+```
+
+A loader gets `{ merchant, channel, customer, at }` and returns the tax set. It has no error channel: handle your own failures (retry, `Effect.orDie`). A loader runs only while `Taxes` is unconfigured, so a fixed `Taxes.layer` wins over it. `Taxes.cached` keys on merchant, channel and customer groups, never on `at` or the customer id: a loader that depends on those must not be cached.
+
+## 💸 Inclusive and exclusive prices
+
+`Pricing.Options.pricesIncludeTax` is the default for every line (`false` by default, `true` in `Preset.Ksa`). A line says otherwise with `priceIncludesTax`.
+
+| Price | What the engine does |
+|---|---|
+| Exclusive | `merchandiseNet = round(quantity × price)` |
+| Inclusive | `merchandiseNet = round(quantity × price ÷ (1 + rate))`: backed out once, at line level |
+
+VAT is then computed on the net. So an inclusive price round-trips only when the arithmetic allows it:
+
+| Gross price | Net | VAT | Total |
+|---|---:|---:|---:|
+| 1 × 115.00 | 100.00 | 15.00 | 115.00 |
+| 1 × 100.00 | 86.96 | 13.04 | 100.00 |
+| 2 × 28.00 | 48.70 | 7.31 | **56.01** |
+
+The last row is not a bug: 56.00 ÷ 1.15 = 48.6957 → 48.70, and 48.70 × 15% = 7.305 → 7.31. The sticker price and the VAT-on-net rule cannot both hold to the halala. Use `quotedPayable` to catch it ([Orders](03-orders.md#quote-protection)), or sell the unit price that gives the total you want. See [Errors](11-errors.md#-my-total-is-off-by-one-halala).
+
+## 🪣 VAT per bucket
+
+VAT is rounded **once per (category, rate) bucket**, on the sum of the bucket's net: lines, minus document allowances of that class, plus document charges of that class.
+
+```text
+bucket.net = Σ invoiceNet of its lines − its document discounts + its document charges
+bucket.vat = round(bucket.net × rate)        // rounding.tax
+totals.vat = Σ bucket.vat
+```
+
+Never the sum of rounded line VAT: that over- or under-states.
+
+## 🧮 Line VAT vs attributed VAT
+
+Each priced line carries two VAT figures, for two different jobs:
+
+| Field | What | Use it for |
+|---|---|---|
+| `lineVat` | VAT of the line's `invoiceNet`, rounded on its own | An invoice line (XML line VAT) |
+| `attributedVat` | The line's share of the **bucket** VAT, by largest remainder | A customer receipt that adds up to the total |
+
+Two lines of 0.10 net at 15%:
+
+| | Line a | Line b | Sum |
+|---|---:|---:|---:|
+| `lineVat` (0.015 each, rounded) | 0.02 | 0.02 | 0.04 |
+| `attributedVat` (bucket 0.20 × 15% = 0.03) | 0.02 | 0.01 | **0.03** |
+| `totals.vat` | | | **0.03** |
+
+`totals.vat` is always the bucket figure. The sum of `lineVat` can differ from it: that is expected, and it is why the document total comes from the buckets, not from the lines. `attributedVat` always sums to `totals.vat`, so use it for anything a customer adds up.
+
+Order charges carry `attributedVat` too (`documentCharges[i].attributedVat`).
+
+## 🏷️ Charges and discounts across categories
+
+| Case | Result |
+|---|---|
+| Order charge with its own `tax` | Its own bucket |
+| Order charge with `tax: "proportional"` | Split over the items' tax classes by their net |
+| Order discount over mixed categories | One document discount per class, allocated by each line's net |
+| Gross-basis discount | Converted to net by each class's rate |
+| `eligible` limited to taxable lines | Zero-rated lines are untouched |
+
+A service fee that is a separate supply with its own tax is `tax: Tax.vat(...)`; one classified as additional consideration for the goods is `"proportional"`. Which one applies to your business is a tax question, not a pricing one.
+
+## ⚙️ Pricing options
+
+```ts
+import { Pricing } from "pricing-kit"
+
+Pricing.layer({ pricesIncludeTax: true, timeZone: "Asia/Riyadh", rounding: { tax: "half-even" } })
+```
+
+| Option | Default | |
+|---|---|---|
+| `pricesIncludeTax` | `false` | Whether a line's `unitPrice` includes tax when the line does not say |
+| `timeZone` | `"UTC"` | IANA zone for rule `hours` |
+| `rounding` | `half-from-zero` ×3 | `price`, `tax`, `discount` modes |
+| `priceOverrides` | none | `{ channels, requireReason }` ([Catalog](06-catalog.md#-price-overrides)) |
+
+| Where | How |
+|---|---|
+| App-wide | `Pricing.layer(patch)`, or `Preset.ksa(patch)` to patch the preset |
+| One call | `effect.pipe(Pricing.withOptions(patch))` |
+
+A patch is a deep merge: `{ rounding: { tax: "half-even" } }` keeps `price` and `discount`. Do not `Layer.mergeAll(Preset.Ksa, Pricing.layer(patch))`: that replaces the preset's options with defaults plus the patch. Use `Preset.ksa(patch)`.
+
+Next: [Rules](05-rules.md)
