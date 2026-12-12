@@ -15,10 +15,6 @@
       "types": "./dist/advanced.d.ts",
       "default": "./dist/advanced.js"
     },
-    "./fatoora": {
-      "types": "./dist/fatoora.d.ts",
-      "default": "./dist/fatoora.js"
-    },
     "./promise": {
       "types": "./dist/promise.d.ts",
       "default": "./dist/promise.js"
@@ -33,7 +29,9 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.test.json",
     "test": "vitest run",
-    "smoke": "node scripts/smoke-dist.mjs"
+    "smoke": "node scripts/smoke-dist.mjs",
+    "smoke:workerd": "bun scripts/smoke-workerd.ts",
+    "smoke:hermes": "bun scripts/smoke-hermes.ts"
   },
   "peerDependencies": {
     "effect": "^4.2.1"
@@ -43,6 +41,7 @@
     "@types/node": "^26.6.11",
     "effect": "4.2.1",
     "fast-check": "^4.11.0",
+    "miniflare": "4",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   },
