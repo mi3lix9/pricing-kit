@@ -159,8 +159,9 @@ export const resolveCatalog = (
       }
     }
 
-    if (modifiers !== undefined && modifiers.length > 0) {
-      expandModifiers(l, line, item, modifiers, p, issues, tail, extras)
+    // Lists with a minimum are checked even when the line selects nothing.
+    if ((modifiers?.length ?? 0) > 0 || (item?.modifierLists?.length ?? 0) > 0) {
+      expandModifiers(l, line, item, modifiers ?? [], p, issues, tail, extras)
     }
     if (Object.keys(extra).length > 0) extras[l.id] = extra
     out.push(line)
