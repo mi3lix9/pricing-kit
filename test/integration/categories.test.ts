@@ -34,12 +34,12 @@ describe("rules match on catalog categories and tags", () => {
       expect(p.line("a").itemChargeNet).toBe(100n) // 10% of the discounted 10.00
       expect(p.line("b").itemChargeNet).toBe(0n) // drinks excluded
     }))
-  it.effect("a line's own categories add to the catalog's", () =>
+  it.effect("a line cannot claim a category the catalog does not give it", () =>
     Effect.gen(function*() {
       const p = yield* price([Discount.percent({ id: "promo", bps: 1000, on: Match.categories(["promo"]) })], {
         ...input, lines: [{ id: "a", item: { id: "burger", categories: ["promo"] }, quantity: 1 }, input.lines[1]!]
       })
-      expect(p.line("a").itemDiscountNet).toBe(200n)
+      expect(p.line("a").itemDiscountNet).toBe(0n)
       expect(p.line("b").itemDiscountNet).toBe(0n)
     }))
   it.effect("a rule on a category the catalog does not give matches nothing", () =>

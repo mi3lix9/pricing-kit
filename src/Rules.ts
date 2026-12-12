@@ -10,7 +10,7 @@
  * Order.price(input).pipe(Rules.with([staffMeal]))                   // one call
  * ```
  */
-import { Cache, Context, type DateTime, type Duration, Effect, Layer } from "effect"
+import { Cache, Context, type DateTime, type Duration, Effect, Layer, Option } from "effect"
 import type { SourceUnavailable } from "./Errors.js"
 import type { Rule } from "./RuleRef.js"
 
@@ -62,17 +62,22 @@ export const layerLoader = <E = never, R = never>(loader: Loader | Effect.Effect
 export const cached = (options: { readonly timeToLive: Duration.Input; readonly capacity?: number }) =>
   (self: Loader): Effect.Effect<Loader> =>
     Effect.gen(function*() {
-      const pending = new Map<string, Query>()
-      const cache = yield* Cache.make<string, ReadonlyArray<Rule>, SourceUnavailable>({
+      // Only successes are stored: a failed load is retried on the next order, never cached for the TTL.
+      const cache = yield* Cache.make<string, ReadonlyArray<Rule>>({
         capacity: options.capacity ?? 1000,
         timeToLive: options.timeToLive,
-        lookup: (key) => self.load(pending.get(key)!)
+        lookup: (key) => Effect.die(`Rules.cached: no entry ${key}`)
       })
-      return make((q) => {
-        const key = q.merchant ?? ""
-        pending.set(key, q)
-        return Cache.get(cache, key)
-      })
+      return make((q) =>
+        Effect.gen(function*() {
+          const key = q.merchant ?? ""
+          const hit = yield* Cache.getOption(cache, key)
+          if (Option.isSome(hit)) return hit.value
+          const rules = yield* self.load(q)
+          yield* Cache.set(cache, key, rules)
+          return rules
+        })
+      )
     })
 
 /** Rules for one effect. */

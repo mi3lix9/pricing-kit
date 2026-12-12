@@ -127,7 +127,8 @@ export const resolveCatalog = (
         ...(price === undefined ? {} : { unitPrice: price }),
         ...(variant.per === undefined ? {} : { per: variant.per }),
         ...(l.tax === undefined && item.tax !== undefined ? { tax: item.tax } : {}),
-        item: { id: item.id, variant: variant.id, categories: union(l.item.categories, item.categories) },
+        // the catalog is the authority on categories: a line cannot claim one to unlock a rule
+        item: { id: item.id, variant: variant.id, ...(item.categories === undefined ? {} : { categories: item.categories }) },
         tags: union(l.tags, item.tags)
       }
       if (typeof price === "bigint") {
@@ -178,6 +179,10 @@ export const resolveCatalog = (
   })
 }
 
+const duplicate = (path: Path, id: string): Issue =>
+  issue("modifier.duplicate", path, `Modifier id ${JSON.stringify(id)} is used twice on this line`,
+    "Give each ad hoc modifier its own id (not a catalog option's), and list a repeated option once with its total quantity")
+
 const expandModifiers = (
   parent: Line, line: Line, item: Item | undefined, modifiers: NonNullable<Line["modifiers"]>,
   p: Path, issues: Array<Issue>, tail: Array<Line>, extras: Record<string, Extras>
@@ -205,6 +210,7 @@ const expandModifiers = (
       }
       picked.set(list.id, picked.get(list.id)! + q)
       const prev = entries.get(option.id)
+      if (prev !== undefined && prev.list === undefined) { issues.push(duplicate(mp, option.id)); return }
       entries.set(option.id, prev === undefined
         ? { name: option.name, q, price: option.price, tax: option.tax, included: 0, list: list.id, at: j }
         : { ...prev, q: prev.q + q })
@@ -215,8 +221,9 @@ const expandModifiers = (
     const included = m.included ?? 0
     if (!Number.isSafeInteger(included) || included < 0) { issues.push(issue("count.notPositive", [...mp, "included"], `Included ${included} must be a whole number of 0 or more`, "Use 0 or more")); return }
     const id = m.id ?? String(j)
-    const prev = entries.get(id)
-    entries.set(id, prev === undefined ? { name: m.name, q, price: m.unitPrice, tax: m.tax, included, at: j } : { ...prev, q: prev.q + q })
+    // an ad hoc modifier is its own thing: a repeated id (or a catalog option's id) would merge two prices
+    if (entries.has(id)) { issues.push(duplicate(mp, id)); return }
+    entries.set(id, { name: m.name, q, price: m.unitPrice, tax: m.tax, included, at: j })
   })
   for (const l of lists) {
     const n = picked.get(l.id)!
@@ -243,7 +250,9 @@ const expandModifiers = (
       ...(line.priceIncludesTax === undefined ? {} : { priceIncludesTax: line.priceIncludesTax }),
       relatedTo: parent.id,
       item: { id, ...(categories === undefined ? {} : { categories }) },
-      ...(line.tags === undefined ? {} : { tags: line.tags })
+      ...(line.tags === undefined ? {} : { tags: line.tags }),
+      // a blocked rule stays off the line's extras too; `apply` does not follow (a per-line amount would apply twice)
+      ...(line.block === undefined ? {} : { block: line.block })
     })
     extras[lineId] = { relatedTo: parent.id }
   }

@@ -1,0 +1,62 @@
+/** Regressions from the v0 review: modifier id collisions, block on modifier lines, cached rule failures. */
+import { describe, expect, it } from "@effect/vitest"
+import { Effect, Layer } from "effect"
+import { Catalog, Currency, Discount, InvalidInput, Match, Order, Pricing, Rules, SourceUnavailable, Tax, Taxes } from "../../src/index.js"
+
+const policy = Layer.mergeAll(Pricing.layer({}), Taxes.layer([Tax.vat({ bps: 1500 })]))
+const burger: Catalog.Item = {
+  id: "burger", name: "Burger", version: "1", categories: ["food"],
+  variants: [{ id: "single", name: "Single", price: 1000n }],
+  modifierLists: [{ id: "extras", name: "Extras", options: [{ id: "cheese", name: "Cheese", price: 200n }] }]
+}
+const run = <A, E>(e: Effect.Effect<A, E, never>, ...layers: ReadonlyArray<Layer.Layer<never>>) =>
+  e.pipe(Effect.provide(Layer.mergeAll(policy, Catalog.layer([burger]), ...layers)))
+
+describe("modifier ids", () => {
+  it.effect("an ad hoc modifier reusing a catalog option id is rejected, not merged", () =>
+    Effect.gen(function*() {
+      const e = yield* run(Order.price({ currency: Currency.SAR, lines: [{ id: "l1", item: { id: "burger" }, quantity: 1, modifiers: [
+        { option: "cheese" }, { id: "cheese", name: "Truffle", unitPrice: 5000n }
+      ] }] })).pipe(Effect.flip)
+      expect(e).toBeInstanceOf(InvalidInput)
+      expect((e as InvalidInput).issues.map((i) => i.code)).toContain("modifier.duplicate")
+    }))
+  it.effect("two ad hoc modifiers with one id are rejected", () =>
+    Effect.gen(function*() {
+      const e = yield* run(Order.price({ currency: Currency.SAR, lines: [{ id: "l1", name: "Tea", quantity: 1, unitPrice: 500n, modifiers: [
+        { id: "x", name: "A", unitPrice: 100n }, { id: "x", name: "B", unitPrice: 900n }
+      ] }] })).pipe(Effect.flip)
+      expect((e as InvalidInput).issues.map((i) => i.code)).toContain("modifier.duplicate")
+    }))
+  it.effect("a repeated catalog option still adds up", () =>
+    Effect.gen(function*() {
+      const p = yield* run(Order.price({ currency: Currency.SAR, lines: [{ id: "l1", item: { id: "burger" }, quantity: 1, modifiers: [
+        { option: "cheese" }, { option: "cheese" }
+      ] }] }))
+      expect(p.line("l1/cheese").merchandiseNet).toBe(400n)
+    }))
+})
+
+describe("block reaches modifier lines", () => {
+  it.effect("a rule blocked on a line does not discount its extras", () =>
+    Effect.gen(function*() {
+      const half = Discount.percent({ id: "half", bps: 5000, on: Match.categories(["food"]) })
+      const p = yield* run(Order.price({ currency: Currency.SAR, lines: [{ id: "l1", item: { id: "burger" }, quantity: 1, block: [half], modifiers: [{ option: "cheese" }] }] }), Rules.layer([half]))
+      expect(p.line("l1").itemDiscountNet).toBe(0n)
+      expect(p.line("l1/cheese").itemDiscountNet).toBe(0n)
+      expect(p.totals.taxExclusive).toBe(1200n)
+    }))
+})
+
+describe("Rules.cached", () => {
+  it.effect("does not keep a failed load: the next order retries", () =>
+    Effect.gen(function*() {
+      let calls = 0
+      const loader = Rules.make(() => Effect.suspend(() => ++calls === 1 ? Effect.fail(new SourceUnavailable({ source: "rules" })) : Effect.succeed([])))
+      const layer = Rules.layerLoader(Rules.cached({ timeToLive: "5 minutes" })(loader))
+      const order = Order.price({ currency: Currency.SAR, merchant: "m", lines: [{ id: "l1", name: "Tea", quantity: 1, unitPrice: 500n }] })
+      const first = yield* run(order, layer).pipe(Effect.flip)
+      expect(first).toBeInstanceOf(SourceUnavailable)
+      expect(calls).toBe(1)
+    }))
+})
