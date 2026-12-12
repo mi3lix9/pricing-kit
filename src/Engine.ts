@@ -10,10 +10,13 @@
 import * as Result from "effect/Result"
 import type { Charge } from "./Charge.js"
 import type { Discount } from "./Discount.js"
-import { InvalidInput, issue, type Issue, type PricingError, TaxesNotConfigured, UnitMismatch, type Path } from "./Errors.js"
+import type { Currency } from "./Currency.js"
+import { FxRateMissing, InvalidInput, issue, type Issue, type PricingError, TaxesNotConfigured, UnitMismatch, type Path } from "./Errors.js"
 import { type Calculated, calculate } from "./internal/Calc.js"
+import * as Fx from "./internal/Fx.js"
 import type { ResolvedLine, ResolvedOrder } from "./internal/Resolved.js"
 import { type Input, Priced } from "./Order/Model.js"
+import type { Rate } from "./FxRates.js"
 import type { Options } from "./Pricing.js"
 import type { Tax } from "./Tax.js"
 import type { State } from "./Taxes.js"
@@ -22,6 +25,10 @@ import * as Unit from "./Unit.js"
 export interface Resolved {
   readonly options: Options
   readonly taxes: State
+  /** Exchange rates the shell found (`FxRates`), for foreign prices and report currencies. */
+  readonly rates?: Fx.Rates
+  /** Currencies a JSON code resolves against (`Currencies`); defaults to ISO 4217. */
+  readonly currencies?: ReadonlyArray<Currency>
 }
 
 const CATEGORIES = ["S", "Z", "E", "O"]
@@ -99,8 +106,7 @@ const validate = (input: Input): Array<Issue> => {
     ids.add(l.id)
     if (!Number.isSafeInteger(l.quantity)) out.push(issue("count.notInteger", [...p, "quantity"], `Quantity ${l.quantity} is not an integer`, "Quantities are unit steps: 1.25 kg → 1250 with Unit.kg"))
     else if (l.quantity <= 0) out.push(issue("count.notPositive", [...p, "quantity"], `Quantity ${l.quantity} must be above 0`, "Remove the line instead of selling zero or negative"))
-    if (typeof l.unitPrice !== "bigint") out.push(issue("amount.notBigint", [...p, "unitPrice"], "Money must be a bigint of minor units", "Write 2850n for 28.50 SAR"))
-    else if (l.unitPrice < 0n) out.push(issue("price.negative", [...p, "unitPrice"], "Unit price is negative", "Use a Discount for money off"))
+    out.push(...Fx.priceIssues(l.unitPrice, [...p, "unitPrice"]))
     if (l.per !== undefined) {
       if (!Number.isSafeInteger(l.per.quantity)) out.push(issue("count.notInteger", [...p, "per", "quantity"], "Price base is not an integer", "Use whole units, e.g. 100"))
       else if (l.per.quantity <= 0) out.push(issue("per.notPositive", [...p, "per", "quantity"], "Price base must be above 0", "Use 1 or more"))
@@ -135,14 +141,15 @@ const defaultTax = (state: State): Tax =>
   state._tag !== "provided" ? { category: "O", bps: 0 }
   : state.taxes.find((t) => t.category === "S") ?? state.taxes[0] ?? { category: "O", bps: 0 }
 
-const resolve = (input: Input, resolved: Resolved): ResolvedOrder => {
+const resolve = (input: Input, resolved: Resolved, currency: Currency, picks: ReadonlyArray<Fx.Picked>): ResolvedOrder => {
   const fallback = defaultTax(resolved.taxes)
-  const lines: Array<ResolvedLine> = input.lines.map((l) => {
+  const lines: Array<ResolvedLine> = input.lines.map((l, i) => {
     const unit = l.unit ?? Unit.piece
     return {
       id: l.id,
       ...(l.name === undefined ? {} : { name: l.name }),
-      quantity: l.quantity, unit, unitPrice: l.unitPrice,
+      quantity: l.quantity, unit, unitPrice: picks[i]!.amount,
+      ...(picks[i]!.rate ? { fx: { ...Fx.factor(picks[i]!.rate!), ...(picks[i]!.rate!.rounding === undefined ? {} : { rounding: picks[i]!.rate!.rounding }) } } : {}),
       per: { quantity: l.per?.quantity ?? 1, unit: l.per?.unit ?? unit },
       tax: l.tax ?? fallback,
       priceIncludesTax: l.priceIncludesTax ?? resolved.options.pricesIncludeTax,
@@ -150,7 +157,7 @@ const resolve = (input: Input, resolved: Resolved): ResolvedOrder => {
     }
   })
   return {
-    currency: input.currency,
+    currency,
     ...(input.merchant === undefined ? {} : { merchant: input.merchant }),
     lines, discounts: input.discounts ?? [], charges: input.charges ?? [],
     prepaid: input.prepaid ?? 0n, payableRounding: input.payableRounding?.amount ?? 0n,
@@ -174,8 +181,27 @@ const fingerprint = (value: unknown): string => {
 export const compute = (input: Input, resolved: Resolved): Result.Result<Priced, PricingError> => {
   if (resolved.taxes._tag === "unconfigured") return Result.fail(new TaxesNotConfigured({}))
   const issues = validate(input)
-  if (issues.length > 0) return Result.fail(new InvalidInput({ issues }))
-  const order = resolve(input, resolved)
+  const norm = Fx.normalize(input, resolved.currencies)
+  if (norm._tag === "Failure") issues.push(...norm.failure)
+  if (issues.length > 0 || norm._tag === "Failure") return Result.fail(new InvalidInput({ issues }))
+  const { currency, reports } = norm.success
+  const rates = resolved.rates ?? new Map()
+  const picks: Array<Fx.Picked> = []
+  for (const [i, cands] of norm.success.candidates.entries()) {
+    const p = Fx.pick(cands, currency, rates)
+    if ("missing" in p) return Result.fail(new FxRateMissing({ from: p.missing.code, to: currency.code, path: ["lines", i, "unitPrice"] }))
+    picks.push(p)
+  }
+  const reportRates: Array<Rate | undefined> = []
+  for (const [i, c] of reports.entries()) {
+    const rate = rates.get(Fx.pairKey(currency.code, c.code))
+    if (!rate && c.code !== currency.code) return Result.fail(new FxRateMissing({ from: currency.code, to: c.code, path: ["reportCurrencies", i] }))
+    reportRates.push(rate)
+  }
+  const rateIssues = [...picks.flatMap((p, i) => p.rate ? [Fx.rateIssue(p.rate, ["lines", i, "unitPrice"])] : []),
+    ...reportRates.flatMap((r, i) => r ? [Fx.rateIssue(r, ["reportCurrencies", i])] : [])].filter((x) => x !== undefined)
+  if (rateIssues.length > 0) return Result.fail(new InvalidInput({ issues: rateIssues }))
+  const order = resolve(input, resolved, currency, picks)
   for (const [i, l] of order.lines.entries()) {
     if (l.per.unit.dimension !== l.unit.dimension) {
       return Result.fail(new UnitMismatch({ path: ["lines", i, "per"], quantityUnit: l.unit.code, priceUnit: l.per.unit.code }))
@@ -188,13 +214,16 @@ export const compute = (input: Input, resolved: Resolved): Result.Result<Priced,
   }
   if (late.length > 0) return Result.fail(new InvalidInput({ issues: late }))
   const policy = { options: resolved.options, source: { taxes: order.taxSource } }
+  const fxRates = Fx.rateRecords(currency, picks, input.lines.map((l) => l.id))
+  const fxReports = reports.map((c, i) => Fx.report(c, currency, reportRates[i], calc.taxes, resolved.options.rounding))
   const body = {
     currency: order.currency,
     ...(order.merchant === undefined ? {} : { merchant: order.merchant }),
     lines: calc.lines, documentDiscounts: calc.documentDiscounts, documentCharges: calc.documentCharges,
     taxes: calc.taxes, adjustments: calc.adjustments, totals: calc.totals,
     ...(calc.quote === undefined ? {} : { quote: calc.quote }),
-    policy
+    policy,
+    ...(fxRates.length > 0 || fxReports.length > 0 ? { fx: { rates: fxRates, ...(fxReports.length > 0 ? { reports: fxReports } : {}) } } : {})
   }
   return Result.succeed(new Priced({ ...body, hash: fingerprint(body) }))
 }

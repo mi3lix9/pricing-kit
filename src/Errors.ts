@@ -58,6 +58,20 @@ export class UnitMismatch extends Schema.TaggedError<UnitMismatch>()("UnitMismat
   }
 }
 
-export const PricingError = Schema.Union([InvalidInput, TaxesNotConfigured, UnitMismatch])
+/** A price or a report currency needs an exchange rate the `FxRates` service does not have. */
+export class FxRateMissing extends Schema.TaggedError<FxRateMissing>()("FxRateMissing", {
+  from: Schema.String,
+  to: Schema.String,
+  path: Path
+}) {
+  override get message() {
+    return `No ${this.from}→${this.to} rate`
+  }
+  get fix() {
+    return `Provide Fx.fixed({ base: Currency.${this.to}, rates: { ${this.from}: { from, to } } }) or Fx.layer(source)`
+  }
+}
+
+export const PricingError = Schema.Union([InvalidInput, TaxesNotConfigured, UnitMismatch, FxRateMissing])
 export type PricingError = typeof PricingError.Type
 export const isPricingError = Schema.is(PricingError)

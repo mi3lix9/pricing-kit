@@ -73,7 +73,7 @@ describe("property tests", () => {
     prop(fc.tuple(plainArb, fc.bigInt({ min: 0n, max: 400000n })), ([o, gross]) => {
       const p = price({ ...o, discounts: [Discount.amount({ id: "g", amount: gross, basis: "inclusive", per: "order" })] })
       const adj = p.adjustments.find((a) => a.id === "g")!
-      const exactCap = sum(o.lines.map((l) => l.unitPrice * 115n)) / 100n // floor of the exact gross capacity
+      const exactCap = sum(o.lines.map((l) => (l.unitPrice as bigint) * 115n)) / 100n // floor of the exact gross capacity
       expect(adj.appliedGross).toBe(gross < exactCap ? gross : exactCap)
     }))
 
