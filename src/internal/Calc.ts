@@ -104,9 +104,12 @@ export const calculate = (o: ResolvedOrder): Calculated => {
   for (const s of st) {
     let cur = s.merch
     const u = unitsOf(s.l)
+    let runBase: bigint | undefined // additive percentages all take their share of this
     for (const d of s.l.discounts) {
+      if (d.stack !== "additive") runBase = undefined
+      else runBase ??= cur
       const raw = d._tag === "Percent"
-        ? R.round(R.mul(R.int(cur), bps(d.bps)), rd)
+        ? R.round(R.mul(R.int(runBase ?? cur), bps(d.bps)), rd)
         : fixedNet(d.amount, d.basis, d.per === "unit", u, s.l.tax.bps, rd)
       const requested = d.maxNet === undefined ? raw : minB(raw, d.maxNet)
       const applied = minB(requested, cur)
@@ -123,7 +126,10 @@ export const calculate = (o: ResolvedOrder): Calculated => {
   // 2. order discounts, in order, allocated over eligible lines by largest remainder
   const orderDiscounts: Array<Applied> = []
   const docDiscounts: Array<{ id: string; tax: Tax; net: bigint }> = []
+  let addSnap: Map<string, bigint> | undefined // remaining nets when a run of additive discounts began
   for (const d of o.discounts) {
+    if (d.stack !== "additive") addSnap = undefined
+    else addSnap ??= new Map(rem)
     const elig = st.filter((s) => d.eligible === undefined || d.eligible.includes(s.l.id))
     const base = new Map(elig.map((s) => [s.l.id, rem.get(s.l.id)!] as const))
     const W = sumB(base.values())
@@ -142,7 +148,7 @@ export const calculate = (o: ResolvedOrder): Calculated => {
         shares.push([id, minB(base.get(id)!, R.round(R.div(R.int(gross), grossFactor(s.l.tax.bps)), rd))])
       }
     } else {
-      const raw = d._tag === "Percent" ? R.round(R.mul(R.int(W), bps(d.bps)), rd) : d.amount
+      const raw = d._tag === "Percent" ? R.round(R.mul(R.int(addSnap === undefined ? W : sumB(elig.map((s) => addSnap!.get(s.l.id)!))), bps(d.bps)), rd) : d.amount
       requestedAmount = d.maxNet === undefined ? raw : minB(raw, d.maxNet)
       shares.push(...allocate(minB(requestedAmount, W), elig.map((s) => ({ id: s.l.id, weight: R.int(base.get(s.l.id)!) }))))
     }

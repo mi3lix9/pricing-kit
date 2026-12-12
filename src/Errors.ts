@@ -58,6 +58,19 @@ export class UnitMismatch extends Schema.TaggedError<UnitMismatch>()("UnitMismat
   }
 }
 
-export const PricingError = Schema.Union([InvalidInput, TaxesNotConfigured, UnitMismatch])
+/** Two rules that cannot combine have the same priority and apply to the same line. */
+export class RuleConflict extends Schema.TaggedError<RuleConflict>()("RuleConflict", {
+  rules: Schema.Array(Schema.String),
+  lineId: Schema.optionalKey(Schema.String)
+}) {
+  override get message() {
+    return `Rules ${this.rules.map((r) => JSON.stringify(r)).join(" and ")} conflict${this.lineId === undefined ? "" : ` on line ${JSON.stringify(this.lineId)}`}: same priority, and they do not combine`
+  }
+  get fix() {
+    return "Give one of them a higher priority, or list the other's class in its combinesWith"
+  }
+}
+
+export const PricingError = Schema.Union([InvalidInput, TaxesNotConfigured, UnitMismatch, RuleConflict])
 export type PricingError = typeof PricingError.Type
 export const isPricingError = Schema.is(PricingError)

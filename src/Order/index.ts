@@ -3,10 +3,11 @@
  * input shape, reads policy (`Pricing.Options`, `Taxes`) from the context, runs
  * `Engine.compute` and returns a `Priced`.
  */
-import { Effect, Schema, SchemaIssue } from "effect"
+import { DateTime, Effect, Schema, SchemaIssue } from "effect"
 import * as Engine from "../Engine.js"
 import { InvalidInput, issue } from "../Errors.js"
 import * as Pricing from "../Pricing.js"
+import * as Rules from "../Rules.js"
 import * as Taxes from "../Taxes.js"
 import { Input } from "./Model.js"
 
@@ -30,7 +31,14 @@ const checkShape = (input: Input) =>
 export const price = Effect.fn("Order.price")(function*(input: Input) {
   const options = yield* Pricing.Service
   const taxes = yield* Taxes.Service
+  const state = yield* Rules.Service
   const checked = yield* checkShape(input)
-  return yield* Effect.fromResult(Engine.compute(checked, { options, taxes }))
+  const pricedAt = checked.at ?? (yield* DateTime.now)
+  const rules = state._tag === "none" ? []
+    : state._tag === "provided" ? state.rules
+    : yield* state.load({ merchant: checked.merchant, channel: checked.channel, customer: checked.customer, at: pricedAt })
+  return yield* Effect.fromResult(Engine.compute(checked, {
+    options, taxes, rules: { rules, pricedAt, source: state._tag === "none" ? "none" : "provided" }
+  }))
 })
 

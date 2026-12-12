@@ -12,8 +12,10 @@ import type { Charge } from "./Charge.js"
 import type { Discount } from "./Discount.js"
 import { InvalidInput, issue, type Issue, type PricingError, TaxesNotConfigured, UnitMismatch, type Path } from "./Errors.js"
 import { type Calculated, calculate } from "./internal/Calc.js"
+import { type Application, resolveRules, type RulesContext } from "./internal/RuleResolver.js"
 import type { ResolvedLine, ResolvedOrder } from "./internal/Resolved.js"
-import { type Input, Priced } from "./Order/Model.js"
+import { type Available, type Explained, type Input, Priced } from "./Order/Model.js"
+import type { Rule } from "./RuleRef.js"
 import type { Options } from "./Pricing.js"
 import type { Tax } from "./Tax.js"
 import type { State } from "./Taxes.js"
@@ -22,6 +24,8 @@ import * as Unit from "./Unit.js"
 export interface Resolved {
   readonly options: Options
   readonly taxes: State
+  /** The rules in force and the instant to check them at. Absent: no rules are consulted. */
+  readonly rules?: RulesContext
 }
 
 const CATEGORIES = ["S", "Z", "E", "O"]
@@ -88,6 +92,29 @@ const checkAdjustments = (
     }
   })
 }
+
+/** Every rule is checked like the discount or charge it is; order-class rules like order-level ones. */
+const validateRules = (rules: ReadonlyArray<Rule>, lineIds: ReadonlySet<string>): Array<Issue> => {
+  const out: Array<Issue> = []
+  rules.forEach((r, i) => {
+    const order = r._tag === "Amount" ? r.per === "order" : r.on === undefined
+    const found: Array<Issue> = []
+    checkAdjustments([r], r.kind === "charge" ? "charge" : "discount", ["rules", i], order, lineIds, found)
+    for (const f of found) out.push({ ...f, path: [f.path[0]!, f.path[1]!, ...f.path.slice(3)] })
+  })
+  return out
+}
+
+/** Rules that were applied but changed nothing: a zero discount or charge. */
+const ineffective = (apps: ReadonlyArray<Application>, calc: Calculated): Array<Explained> =>
+  apps.flatMap((a) => {
+    const net = a.kind === "discount"
+      ? calc.adjustments.filter((x) => x.kind === "discount" && x.id === a.id).reduce((s, x) => s + x.appliedNet, 0n)
+      : a.cls === "line"
+        ? calc.adjustments.filter((x) => x.kind === "charge" && x.id === a.id).reduce((s, x) => s + x.appliedNet, 0n)
+        : calc.documentCharges.filter((x) => x.id === a.id).reduce((s, x) => s + x.net, 0n)
+    return net === 0n ? [{ id: a.id, kind: a.kind, reason: "ineffective" as const, lines: a.lines }] : []
+  })
 
 const validate = (input: Input): Array<Issue> => {
   const out: Array<Issue> = []
@@ -181,20 +208,36 @@ export const compute = (input: Input, resolved: Resolved): Result.Result<Priced,
       return Result.fail(new UnitMismatch({ path: ["lines", i, "per"], quantityUnit: l.unit.code, priceUnit: l.per.unit.code }))
     }
   }
-  const calc: Calculated = calculate(order)
+  let ruled = order
+  let applications: ReadonlyArray<Application> = []
+  let available: ReadonlyArray<Available> = []
+  let explain: ReadonlyArray<Explained> = []
+  if (resolved.rules !== undefined) {
+    const ruleIssues = validateRules(resolved.rules.rules, new Set(order.lines.map((l) => l.id)))
+    if (ruleIssues.length > 0) return Result.fail(new InvalidInput({ issues: ruleIssues }))
+    const r = resolveRules(input, order, resolved.rules)
+    if (Result.isFailure(r)) return Result.fail(r.failure)
+    ruled = r.success.order
+    ;({ applications, available, explain } = r.success)
+  }
+  const calc: Calculated = calculate(ruled)
   const late: Array<Issue> = []
   if (calc.totals.prepaid > calc.totals.taxInclusive) {
     late.push(issue("prepaid.exceedsTotal", ["prepaid"], "Prepaid amount is more than the invoice total", "Prepay at most the tax-inclusive total"))
   }
   if (late.length > 0) return Result.fail(new InvalidInput({ issues: late }))
-  const policy = { options: resolved.options, source: { taxes: order.taxSource } }
+  const policy = { options: resolved.options, source: { taxes: order.taxSource, rules: resolved.rules?.source ?? "none" } }
   const body = {
     currency: order.currency,
     ...(order.merchant === undefined ? {} : { merchant: order.merchant }),
     lines: calc.lines, documentDiscounts: calc.documentDiscounts, documentCharges: calc.documentCharges,
     taxes: calc.taxes, adjustments: calc.adjustments, totals: calc.totals,
     ...(calc.quote === undefined ? {} : { quote: calc.quote }),
+    available, explain: [...explain, ...ineffective(applications, calc)],
     policy
   }
-  return Result.succeed(new Priced({ ...body, hash: fingerprint(body) }))
+  // The instant matters to the price only when rules were consulted, so only then is it in the hash.
+  const at = resolved.rules?.pricedAt
+  const hashed = at !== undefined && resolved.rules?.source !== "none" ? { ...body, pricedAt: at } : body
+  return Result.succeed(new Priced({ ...body, ...(at === undefined ? {} : { pricedAt: at }), hash: fingerprint(hashed) }))
 }
