@@ -114,6 +114,18 @@ Order.price({
 // payable 6250n; priced.fx.reports[0]: taxExclusive 1449n, vat 217n, taxInclusive 1666n (USD)
 ```
 
+## VAT plus a municipality or tourism tax
+
+```ts
+const muni = Levy.additive({ id: "muni", bps: 500 })           // added on the net
+yield* Order.price({ currency: Currency.SAR, lines: [{ id: "a", quantity: 1, unitPrice: 10000n, levies: [muni] }] })
+// vat 1500n (VAT only), levy 500n, taxInclusive 12000n; priced.levies has the bucket
+Taxes.layer([Tax.vat({ bps: 1500 })], [Levy.additive({ id: "tourism", bps: 200, on: Match.tags(["lodging"]) })]) // only lodging lines
+// Levy.inclusive: the price already holds it; backed out together with an inclusive VAT
+```
+
+No compounding: VAT and levies each take the net. `Fatoora.*` refuses an order with levies (`NotExpressible`).
+
 ## Partial refunds, cumulative
 
 ```ts

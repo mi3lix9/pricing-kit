@@ -7,6 +7,7 @@
 import type { Charge } from "../Charge.js"
 import type { Currency } from "../Currency.js"
 import type { Discount } from "../Discount.js"
+import type { Levy } from "../Levy.js"
 import type { Input } from "../Order/Model.js"
 import type { Options, RoundingMode } from "../Pricing.js"
 import type { Tax } from "../Tax.js"
@@ -20,6 +21,7 @@ export interface ResolvedLine {
   readonly unitPrice: bigint
   readonly per: { readonly quantity: number; readonly unit: Unit }
   readonly tax: Tax
+  readonly levies: ReadonlyArray<Levy>
   readonly priceIncludesTax: boolean
   /** `unitPrice` is in another currency: multiply by `num / den` (rate and fee) before rounding the line. */
   readonly fx?: { readonly num: bigint; readonly den: bigint; readonly rounding?: RoundingMode }

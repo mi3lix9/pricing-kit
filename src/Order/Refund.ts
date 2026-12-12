@@ -18,15 +18,17 @@ import { Currency } from "../Currency.js"
 import { InvalidInput, issue, type Issue, type PricingError, RefundExceeded } from "../Errors.js"
 import { allocate } from "../internal/Allocate.js"
 import { taxKey } from "../internal/Calc.js"
+import { key as levyKey } from "../Levy.js"
 import * as R from "../internal/Rational.js"
 import type { RoundingMode } from "../Pricing.js"
 import { Tax } from "../Tax.js"
-import type { Priced } from "./Model.js"
+import { LevyAmount, type Priced } from "./Model.js"
 
 const Minor = Schema.BigIntFromString
 const Ratio = Schema.Struct({ from: Schema.Number, to: Schema.Number })
 
 const Amounts = Schema.Struct({ net: Minor, vat: Minor, discounts: Minor, fees: Minor, gross: Minor })
+const LevyAmounts = Schema.Array(LevyAmount)
 
 export class Refund extends Schema.Class<Refund>("@pricing-kit/Order/Refund")({
   currency: Currency,
@@ -35,25 +37,30 @@ export class Refund extends Schema.Class<Refund>("@pricing-kit/Order/Refund")({
   /** What this refund took from each line; a flat amount lists the lines it reached with `quantity: 0`. */
   lines: Schema.Array(Schema.Struct({
     id: Schema.String, quantity: Schema.Number,
-    net: Minor, discount: Minor, charge: Minor, vat: Minor, gross: Minor
+    net: Minor, discount: Minor, charge: Minor, vat: Minor, gross: Minor,
+    /** Its share of each levy bucket (in `gross`); absent without levies. */
+    levies: Schema.optionalKey(LevyAmounts)
   })),
   /** What it took from each document charge (fee), by its position in `priced.documentCharges`. */
-  fees: Schema.Array(Schema.Struct({ index: Schema.Number, id: Schema.String, tax: Tax, net: Minor, vat: Minor })),
+  fees: Schema.Array(Schema.Struct({ index: Schema.Number, id: Schema.String, tax: Tax, net: Minor, vat: Minor, levies: Schema.optionalKey(LevyAmounts) })),
+  /** This refund's amount in each levy bucket; absent without levies. */
+  levies: Schema.optionalKey(LevyAmounts),
   /** Money going back to the customer, VAT included. */
   returnAmounts: Schema.Struct({ goods: Minor, fees: Minor, total: Minor }),
   /** The ledger side: taxable net reversed (fees included), its VAT, the discount shares unwound, the fee net. */
-  netAmounts: Schema.Struct({ net: Minor, vat: Minor, discounts: Minor, fees: Minor }),
+  netAmounts: Schema.Struct({ net: Minor, vat: Minor, discounts: Minor, fees: Minor, levy: Schema.optionalKey(Minor) }),
   /** The VAT an independent credit note for just this refund's net would carry (rounded once per category and rate). */
   standaloneVat: Minor,
   /** Everything refunded so far, this refund included. `overReversal` is how far separate credit notes would pass the original VAT. */
   cumulative: Schema.Struct({
-    net: Minor, vat: Minor, discounts: Minor, fees: Minor, gross: Minor, standaloneVat: Minor, overReversal: Minor
+    net: Minor, vat: Minor, discounts: Minor, fees: Minor, gross: Minor, standaloneVat: Minor, overReversal: Minor,
+    levy: Schema.optionalKey(Minor)
   }),
   /** What is left to refund of the original (fees count as left until refunded). */
   remaining: Amounts,
   /** This refund in each of the order's report currencies, at the frozen rate. */
   fx: Schema.optionalKey(Schema.Struct({
-    reports: Schema.Array(Schema.Struct({ currency: Currency, ratio: Ratio, net: Minor, vat: Minor, gross: Minor }))
+    reports: Schema.Array(Schema.Struct({ currency: Currency, ratio: Ratio, net: Minor, vat: Minor, gross: Minor, levy: Schema.optionalKey(Minor) }))
   }))
 }) {}
 
@@ -75,9 +82,10 @@ interface Z {
   readonly vat: bigint
   readonly disc: bigint
   readonly chg: bigint
+  /** Levy amounts, one per bucket of `priced.levies` in its order. */
+  readonly lev: ReadonlyArray<bigint>
 }
-const zero: Z = { net: 0n, vat: 0n, disc: 0n, chg: 0n }
-const plus = (a: Z, b: Z): Z => ({ net: a.net + b.net, vat: a.vat + b.vat, disc: a.disc + b.disc, chg: a.chg + b.chg })
+const plus = (a: Z, b: Z): Z => ({ net: a.net + b.net, vat: a.vat + b.vat, disc: a.disc + b.disc, chg: a.chg + b.chg, lev: a.lev.map((x, i) => x + b.lev[i]!) })
 const sum = (xs: Iterable<bigint>): bigint => {
   let s = 0n
   for (const x of xs) s += x
@@ -86,7 +94,20 @@ const sum = (xs: Iterable<bigint>): bigint => {
 const scale = (x: bigint, num: bigint, den: bigint, mode: RoundingMode): bigint => R.round(R.make(x * num, den), mode)
 const bound = (v: bigint, hi: bigint): bigint => (v < 0n ? 0n : v > hi ? (hi < 0n ? 0n : hi) : v)
 
+const gross = (z: Z): bigint => z.net + z.vat + sum(z.lev)
+
 const compute = (p: Priced, req: RefundRequest): Result.Result<Refund, PricingError> => {
+  const buckets0 = p.levies ?? []
+  const keys = buckets0.map(levyKey)
+  const zero: Z = { net: 0n, vat: 0n, disc: 0n, chg: 0n, lev: keys.map(() => 0n) }
+  const vec = (shares: ReadonlyArray<{ readonly id: string; readonly bps: number; readonly amount: bigint }> | undefined): ReadonlyArray<bigint> =>
+    keys.map((k) => shares?.find((x) => levyKey(x) === k)?.amount ?? 0n)
+  const shares = (lev: ReadonlyArray<bigint>) =>
+    keys.flatMap((_, i) => (lev[i] === 0n ? [] : [{ id: buckets0[i]!.id, bps: buckets0[i]!.bps, amount: lev[i]! }]))
+  const withLevies = (lev: ReadonlyArray<bigint>) => {
+    const x = shares(lev)
+    return x.length === 0 ? {} : { levies: x }
+  }
   const previous = req.previous ?? []
   const withFees = req.fees === "refund"
   const rp = p.policy.options.rounding.price
@@ -116,17 +137,17 @@ const compute = (p: Priced, req: RefundRequest): Result.Result<Refund, PricingEr
   const priorFee = new Map<number, Z>()
   for (const r of previous) {
     for (const l of r.lines) {
-      priorLine.set(l.id, plus(priorLine.get(l.id) ?? zero, { net: l.net, vat: l.vat, disc: l.discount, chg: l.charge }))
+      priorLine.set(l.id, plus(priorLine.get(l.id) ?? zero, { net: l.net, vat: l.vat, disc: l.discount, chg: l.charge, lev: vec(l.levies) }))
       priorQty.set(l.id, (priorQty.get(l.id) ?? 0) + l.quantity)
     }
-    for (const f of r.fees) priorFee.set(f.index, plus(priorFee.get(f.index) ?? zero, { net: f.net, vat: f.vat, disc: 0n, chg: 0n }))
+    for (const f of r.fees) priorFee.set(f.index, plus(priorFee.get(f.index) ?? zero, { net: f.net, vat: f.vat, disc: 0n, chg: 0n, lev: vec(f.levies) }))
   }
 
   const lineO = (id: string): Z => {
     const l = p.lines.find((x) => x.id === id)!
-    return { net: l.effectiveNet, vat: l.attributedVat, disc: l.itemDiscountNet + l.orderDiscountNet, chg: l.itemChargeNet }
+    return { net: l.effectiveNet, vat: l.attributedVat, disc: l.itemDiscountNet + l.orderDiscountNet, chg: l.itemChargeNet, lev: vec(l.levies) }
   }
-  const feeO = (i: number): Z => ({ net: p.documentCharges[i]!.net, vat: p.documentCharges[i]!.attributedVat, disc: 0n, chg: 0n })
+  const feeO = (i: number): Z => ({ net: p.documentCharges[i]!.net, vat: p.documentCharges[i]!.attributedVat, disc: 0n, chg: 0n, lev: vec(p.documentCharges[i]!.levies) })
   const priorOf = <K>(m: ReadonlyMap<K, Z>, k: K): Z => m.get(k) ?? zero
 
   // cumulative share `num/den` of the original, less what earlier refunds took, kept inside what is left
@@ -134,7 +155,8 @@ const compute = (p: Priced, req: RefundRequest): Result.Result<Refund, PricingEr
     net: bound(scale(o.net, num, den, rp) - pr.net, o.net - pr.net),
     vat: bound(scale(o.vat, num, den, rt) - pr.vat, o.vat - pr.vat),
     disc: bound(scale(o.disc, num, den, rp) - pr.disc, o.disc - pr.disc),
-    chg: bound(scale(o.chg, num, den, rp) - pr.chg, o.chg - pr.chg)
+    chg: bound(scale(o.chg, num, den, rp) - pr.chg, o.chg - pr.chg),
+    lev: o.lev.map((x, i) => bound(scale(x, num, den, rt) - pr.lev[i]!, x - pr.lev[i]!))
   })
 
   const lines: Array<{ id: string; quantity: number; z: Z }> = []
@@ -155,17 +177,17 @@ const compute = (p: Priced, req: RefundRequest): Result.Result<Refund, PricingEr
       const [num, den] = goods > 0n ? [sum(p.lines.map((l) => cum(l.id))), goods] : [allBack ? 1n : 0n, 1n]
       p.documentCharges.forEach((_, index) => {
         const z = take(feeO(index), priorOf(priorFee, index), num, den)
-        if (z.net !== 0n || z.vat !== 0n) fees.push({ index, z })
+        if (z.net !== 0n || z.vat !== 0n || z.lev.some((x) => x !== 0n)) fees.push({ index, z })
       })
     }
   } else {
     // a flat amount: split by what is left of each frozen piece (largest remainder, ties to the lowest id), then net/VAT within each
-    const key = (k: string, z: Z) => ({ k, left: { net: z.net, vat: z.vat, disc: z.disc, chg: z.chg } })
+    const key = (k: string, z: Z) => ({ k, left: z })
     const pieces = [
       ...p.lines.map((l) => ({ ...key(`0:${l.id}`, minus(lineO(l.id), priorOf(priorLine, l.id))), line: l.id, fee: -1 })),
       ...(withFees ? p.documentCharges.map((_, i) => ({ ...key(`1:${String(i).padStart(8, "0")}`, minus(feeO(i), priorOf(priorFee, i))), line: "", fee: i })) : [])
     ]
-    const room = (x: { left: Z }) => x.left.net + x.left.vat
+    const room = (x: { left: Z }) => gross(x.left)
     const available = sum(pieces.map(room))
     if (req.amount > available) return Result.fail(new RefundExceeded({ what: "amount", path: ["amount"], requested: req.amount, available }))
     const share = new Map(allocate(req.amount, pieces.map((x) => ({ id: x.k, weight: R.int(room(x)) }))))
@@ -174,17 +196,18 @@ const compute = (p: Priced, req: RefundRequest): Result.Result<Refund, PricingEr
       if (g === 0n) continue
       const r = room(x)
       const vat = bound(scale(x.left.vat, g, r, rt), x.left.vat)
-      const z: Z = { net: g - vat, vat, disc: bound(scale(x.left.disc, g, r, rp), x.left.disc), chg: bound(scale(x.left.chg, g, r, rp), x.left.chg) }
+      const lev = x.left.lev.map((v) => bound(scale(v, g, r, rt), v))
+      const z: Z = { net: g - vat - sum(lev), vat, lev, disc: bound(scale(x.left.disc, g, r, rp), x.left.disc), chg: bound(scale(x.left.chg, g, r, rp), x.left.chg) }
       if (x.fee < 0) lines.push({ id: x.line, quantity: 0, z })
       else fees.push({ index: x.fee, z })
     }
   }
 
-  const gross = (z: Z) => z.net + z.vat
   const feeNet = sum(fees.map((f) => f.z.net))
   const net = sum(lines.map((l) => l.z.net)) + feeNet
   const vat = sum(lines.map((l) => l.z.vat)) + sum(fees.map((f) => f.z.vat))
   const discounts = sum(lines.map((l) => l.z.disc))
+  const levy = sum([...lines.map((l) => sum(l.z.lev)), ...fees.map((f) => sum(f.z.lev))])
   const goods = sum(lines.map((l) => gross(l.z)))
   const feeGross = sum(fees.map((f) => gross(f.z)))
   // like any invoice, a credit note rounds VAT once per (category, rate) bucket, never per line
@@ -200,11 +223,13 @@ const compute = (p: Priced, req: RefundRequest): Result.Result<Refund, PricingEr
   const before = {
     net: sum(previous.map((r) => r.netAmounts.net)), vat: sum(previous.map((r) => r.netAmounts.vat)),
     discounts: sum(previous.map((r) => r.netAmounts.discounts)), fees: sum(previous.map((r) => r.netAmounts.fees)),
+    levy: sum(previous.map((r) => r.netAmounts.levy ?? 0n)),
     gross: sum(previous.map((r) => r.returnAmounts.total)), standaloneVat: sum(previous.map((r) => r.standaloneVat))
   }
   const cumulative = {
     net: before.net + net, vat: before.vat + vat, discounts: before.discounts + discounts, fees: before.fees + feeNet,
     gross: before.gross + goods + feeGross, standaloneVat: before.standaloneVat + standaloneVat,
+    ...(keys.length === 0 ? {} : { levy: before.levy + levy }),
     overReversal: before.standaloneVat + standaloneVat > p.totals.vat ? before.standaloneVat + standaloneVat - p.totals.vat : 0n
   }
   const remaining = {
@@ -224,22 +249,24 @@ const compute = (p: Priced, req: RefundRequest): Result.Result<Refund, PricingEr
       bound(upTo(now, orig, origReport, mode) - upTo(was, orig, origReport, mode), origReport)
     const net = piece(cumulative.net, before.net, p.totals.taxExclusive, rep.taxExclusive, rp)
     const vat = piece(cumulative.vat, before.vat, p.totals.vat, rep.vat, rt)
-    return { currency: rep.currency, ratio: rep.ratio, net, vat, gross: net + vat }
+    const lv = keys.length === 0 ? 0n : piece(before.levy + levy, before.levy, p.totals.levy ?? 0n, rep.levy ?? 0n, rt)
+    return { currency: rep.currency, ratio: rep.ratio, net, vat, gross: net + vat + lv, ...(keys.length === 0 ? {} : { levy: lv }) }
   })
 
   return Result.succeed(new Refund({
     currency: p.currency,
     original: p.hash,
-    lines: lines.map((l) => ({ id: l.id, quantity: l.quantity, net: l.z.net, discount: l.z.disc, charge: l.z.chg, vat: l.z.vat, gross: gross(l.z) })),
-    fees: fees.map((f) => ({ index: f.index, id: p.documentCharges[f.index]!.id, tax: p.documentCharges[f.index]!.tax, net: f.z.net, vat: f.z.vat })),
+    lines: lines.map((l) => ({ id: l.id, quantity: l.quantity, net: l.z.net, discount: l.z.disc, charge: l.z.chg, vat: l.z.vat, gross: gross(l.z), ...withLevies(l.z.lev) })),
+    fees: fees.map((f) => ({ index: f.index, id: p.documentCharges[f.index]!.id, tax: p.documentCharges[f.index]!.tax, net: f.z.net, vat: f.z.vat, ...withLevies(f.z.lev) })),
+    ...withLevies(keys.map((_, i) => sum([...lines.map((l) => l.z.lev[i]!), ...fees.map((f) => f.z.lev[i]!)]))),
     returnAmounts: { goods, fees: feeGross, total: goods + feeGross },
-    netAmounts: { net, vat, discounts, fees: feeNet },
+    netAmounts: { net, vat, discounts, fees: feeNet, ...(keys.length === 0 ? {} : { levy }) },
     standaloneVat, cumulative, remaining,
     ...(reports.length > 0 ? { fx: { reports } } : {})
   }))
 }
 
-const minus = (a: Z, b: Z): Z => ({ net: a.net - b.net, vat: a.vat - b.vat, disc: a.disc - b.disc, chg: a.chg - b.chg })
+const minus = (a: Z, b: Z): Z => ({ net: a.net - b.net, vat: a.vat - b.vat, disc: a.disc - b.disc, chg: a.chg - b.chg, lev: a.lev.map((x, i) => x - b.lev[i]!) })
 
 /** Refund lines (by quantity) or a flat amount from a priced order; see the module notes for the cumulative rules. */
 export const refund = Effect.fn("Order.refund")((priced: Priced, request: RefundRequest) => Effect.fromResult(compute(priced, request)))

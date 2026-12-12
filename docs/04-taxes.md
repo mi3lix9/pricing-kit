@@ -147,6 +147,47 @@ Order charges carry `attributedVat` too (`documentCharges[i].attributedVat`).
 
 A service fee that is a separate supply with its own tax is `tax: Tax.vat(...)`; one classified as additional consideration for the goods is `"proportional"`. Which one applies to your business is a tax question, not a pricing one.
 
+## 🏛️ More than one tax: levies
+
+VAT is the line's `tax`. Any other tax stacked on it (municipality, tourism, a service levy) is a **levy**: an ordered list on the line, or on an order charge. Levies have their own buckets and never touch the VAT breakdown.
+
+```ts
+import { Levy } from "pricing-kit"
+
+Order.price({
+  currency: Currency.SAR,
+  lines: [{ id: "a", quantity: 1, unitPrice: 10000n, levies: [Levy.additive({ id: "muni", bps: 500 })] }]
+})
+// totals: taxExclusive 10000, vat 1500, levy 500, taxInclusive 12000
+// priced.levies: [{ id: "muni", bps: 500, net: 10000n, amount: 500n }]
+```
+
+| | |
+|---|---|
+| `Levy.additive({ id, bps, name? })` | Added on top of the net |
+| `Levy.inclusive({ id, bps, name? })` | Already in the price: backed out of it together with an inclusive VAT |
+| `levies: [...]` on a line | That line's levies (`[]` for none) |
+| `levies: [...]` on an order charge | Taxes the charge's net. With `tax: "proportional"` they tax the whole charge. Not allowed on an item charge (`levy.itemCharge`) |
+| `Taxes.layer(taxes, levies)` | Levies for every line their `on` / `exclude` matcher accepts (default: all lines), unless the line sets `levies` |
+
+**The math.** A line's net is `price / (1 + Σ inclusive rates)`: the inclusive rates are VAT (when the price includes it) and every inclusive levy, taken together. A levy's amount is `round(bucket net × bps)` (`rounding.tax`, once per bucket, shares attributed by largest remainder like VAT). The base is the line's `effectiveNet` (after item and order discounts, with item charges) or the charge's net.
+
+**No compounding.** Each tax applies to its own base, the net. VAT is not charged on a levy, a levy is not charged on VAT or on another levy. This is how the old Jaicome calculator worked.
+
+**Gross-basis amounts** (`basis: "inclusive"` on a discount or charge) contain VAT and every levy of the line, so `1200n` at 15% + 5% is `1000n` of net.
+
+**Totals.** `totals.levy` is the sum of all buckets and is present only when there are levies; `taxInclusive = taxExclusive + vat + levy`. `totals.vat` is VAT only. Lines carry `levies: [{ id, bps, amount }]` (their share of each bucket, inside `attributedGross`), and so do `documentCharges`. A report currency converts each bucket once (`fx.reports[].levy`).
+
+**An order without levies prices exactly as before**: no levy field appears anywhere in the result, and the `hash` is unchanged.
+
+| Rule | |
+|---|---|
+| `bps` | An integer above 0 |
+| Same `id` and `bps` | One bucket. Listing one twice on a line fails `levy.duplicate` |
+| `Taxes.make` loaders | Return VAT only. Use `Taxes.layer(taxes, levies)` or per-line `levies` |
+
+Refunds return each levy bucket with its goods and fees (`refund.levies`, `lines[].levies`, `cumulative.levy`); a full reversal returns every bucket exactly. A split divides the `payable`, which includes levies. ZATCA invoices do not carry levies: see [fatoora-kit integration](15-fatoora.md#-levies).
+
 ## ⚙️ Pricing options
 
 ```ts

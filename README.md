@@ -147,7 +147,7 @@ The input carries **facts**. The context carries **policy**. The same input unde
 | 🚀 [Getting started](docs/01-getting-started.md) | Install, price your first order with Effect and with Promises |
 | 🧠 [Concepts](docs/02-concepts.md) | Integer money, exact rationals, named rounding, facts vs policy, the waterfall |
 | 🧾 [Orders](docs/03-orders.md) | Lines, units, modifiers, discounts, charges, prepaid, quotes, cash rounding, tip |
-| 💸 [Taxes](docs/04-taxes.md) | Categories, inclusive prices, line VAT vs attributed VAT, presets, loaders |
+| 💸 [Taxes](docs/04-taxes.md) | Categories, inclusive prices, line VAT vs attributed VAT, presets, loaders, stacked non-VAT levies |
 | 🎟️ [Rules](docs/05-rules.md) | Match, triggers, schedules, conditions, apply and block, combining, explain |
 | 📚 [Catalog](docs/06-catalog.md) | Items, price selection, modifiers, overrides, per-merchant loaders, cache, offline |
 | 💱 [Currencies](docs/07-currencies.md) | Currency, Money, FX, report currencies |

@@ -129,16 +129,18 @@ type Bucket = { readonly tax: Tax; readonly net: bigint; readonly vat: bigint }
  * applied: this is a statement of the same amounts, not a price conversion.
  */
 export const report = (
-  currency: Currency, order: Currency, rate: Rate | undefined, taxes: ReadonlyArray<Bucket>, modes: { readonly price: RoundingMode; readonly tax: RoundingMode }
+  currency: Currency, order: Currency, rate: Rate | undefined, taxes: ReadonlyArray<Bucket>, modes: { readonly price: RoundingMode; readonly tax: RoundingMode },
+  levies: ReadonlyArray<{ readonly amount: bigint }> = []
 ): typeof FxReport.Type => {
   const same = currency.code === order.code
   const r: Rate = same || !rate ? { from: 1, to: 1 } : rate
   const buckets = taxes.map((b) => ({ tax: b.tax, net: convert(b.net, r, modes.price), vat: convert(b.vat, r, modes.tax) }))
   const net = buckets.reduce((s, b) => s + b.net, 0n)
   const vat = buckets.reduce((s, b) => s + b.vat, 0n)
+  const levy = levies.reduce((s, b) => s + convert(b.amount, r, modes.tax), 0n)
   return {
     currency, ratio: { from: r.from, to: r.to }, source: same ? "order" : rate?.source ?? "custom",
-    taxExclusive: net, vat, taxInclusive: net + vat, taxes: buckets
+    taxExclusive: net, vat, taxInclusive: net + vat + levy, taxes: buckets, ...(levies.length === 0 ? {} : { levy })
   }
 }
 

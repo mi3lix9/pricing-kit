@@ -256,7 +256,14 @@ const reconcile = (input: Input, expected: Totals): Result.Result<Input, TotalsM
 
 // ─── invoices ────────────────────────────────────────────────────────────────────────────────────
 
+/** A levy is a non-VAT tax: ZATCA invoice totals have no place for it, and folding it into VAT would misstate both. */
+const noLevies = (p: Priced): NotExpressible | undefined =>
+  p.levies === undefined ? undefined
+    : new NotExpressible({ reason: `The order carries non-VAT levies (${p.levies.map((b) => b.id).join(", ")}): fatoora-kit invoices carry VAT only. Price the fee as an order charge with its own VAT class, or invoice outside ZATCA` })
+
 const invoice = (p: Priced, o: Options): Result.Result<Input, FatooraError> => {
+  const levied = noLevies(p)
+  if (levied !== undefined) return Result.fail(levied)
   const currency = currencyOf(p.currency, o.rate)
   if (Result.isFailure(currency)) return Result.fail(currency.failure)
   const lines: Array<Line> = []
@@ -290,6 +297,8 @@ export const standard = (p: Priced, options: StandardOptions): Effect.Effect<Inp
 
 const note = (r: Refund, o: CreditNoteOptions): Result.Result<Input, FatooraError> => {
   const p = o.priced
+  const levied = noLevies(p)
+  if (levied !== undefined) return Result.fail(levied)
   if (r.original !== p.hash) return Result.fail(new NotExpressible({ reason: "This refund is from another order: pass the priced order it was made from" }))
   const currency = currencyOf(p.currency, o.rate)
   if (Result.isFailure(currency)) return Result.fail(currency.failure)

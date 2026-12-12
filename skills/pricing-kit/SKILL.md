@@ -102,7 +102,7 @@ Per line: `invoiceNet = merchandiseNet − itemDiscountNet + itemChargeNet`; `ef
 
 ## Reading a result
 
-`priced.totals` (all `bigint`), `priced.lines`, `priced.taxes` (buckets), `priced.documentDiscounts`, `priced.documentCharges`, `priced.adjustments`, `priced.explain` (rules that did not apply, and why), `priced.available` (manual rules on offer), `priced.quote`, `priced.fx`, `priced.policy`, `priced.hash`. Helpers: `priced.line(id)`, `priced.discount(id)` and `priced.charge(id)` (these **throw** if the rule did not apply: check `explain`).
+`priced.totals` (all `bigint`), `priced.lines`, `priced.taxes` (VAT buckets), `priced.levies` (non-VAT buckets, only when used), `priced.documentDiscounts`, `priced.documentCharges`, `priced.adjustments`, `priced.explain` (rules that did not apply, and why), `priced.available` (manual rules on offer), `priced.quote`, `priced.fx`, `priced.policy`, `priced.hash`. Helpers: `priced.line(id)`, `priced.discount(id)` and `priced.charge(id)` (these **throw** if the rule did not apply: check `explain`).
 
 JSON: `Schema.encodeSync(Order.Priced)(priced)` writes integer strings for money; `Schema.decodeUnknownSync(Order.Priced)` reads it back.
 
