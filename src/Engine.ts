@@ -1,0 +1,191 @@
+/**
+ * `Engine.compute(input, resolved)`: pure, synchronous pricing with no Effect
+ * runtime. It validates the input (every issue at once), attaches what the
+ * resolvers provided, and runs the exact arithmetic in `internal/Calc`.
+ *
+ * `resolved` is everything the order's facts could not say themselves: the policy
+ * (`options`) and the merchant's tax set. Later rounds add catalog items and rules
+ * here; they produce the same `ResolvedOrder` the arithmetic already consumes.
+ */
+import * as Result from "effect/Result"
+import type { Charge } from "./Charge.js"
+import type { Discount } from "./Discount.js"
+import { InvalidInput, issue, type Issue, type PricingError, TaxesNotConfigured, UnitMismatch, type Path } from "./Errors.js"
+import { type Calculated, calculate } from "./internal/Calc.js"
+import type { ResolvedLine, ResolvedOrder } from "./internal/Resolved.js"
+import { type Input, Priced } from "./Order/Model.js"
+import type { Options } from "./Pricing.js"
+import type { Tax } from "./Tax.js"
+import type { State } from "./Taxes.js"
+import * as Unit from "./Unit.js"
+
+export interface Resolved {
+  readonly options: Options
+  readonly taxes: State
+}
+
+const CATEGORIES = ["S", "Z", "E", "O"]
+const OFS = ["afterDiscounts", "beforeDiscounts", "afterItemCharges", "afterCharges"]
+
+const checkTax = (t: Tax, path: Path, out: Array<Issue>): void => {
+  if (!CATEGORIES.includes(t.category)) {
+    out.push(issue("tax.category", [...path, "category"], `Unknown tax category ${JSON.stringify(t.category)}`, "Use \"S\", \"Z\", \"E\" or \"O\""))
+    return
+  }
+  if (!Number.isSafeInteger(t.bps)) {
+    out.push(issue("count.notInteger", [...path, "bps"], `Tax rate ${t.bps} is not an integer`, "Rates are basis points: 15% → 1500"))
+  } else if (t.bps < 0) {
+    out.push(issue("tax.negativeRate", [...path, "bps"], `Tax rate ${t.bps} is negative`, "Use a rate of 0 or more"))
+  } else if (t.category === "S" ? t.bps === 0 : t.bps !== 0) {
+    out.push(issue("tax.rateMismatch", [...path, "bps"],
+      t.category === "S" ? "Standard-rated (S) needs a rate above 0" : `Category ${t.category} must have rate 0`,
+      t.category === "S" ? "Use Tax.zero(), Tax.exempt() or Tax.outOfScope() for 0%" : "Use Tax.vat({ bps }) for a taxable class"))
+  }
+}
+
+const checkAdjustments = (
+  list: ReadonlyArray<Discount | Charge>, kind: "discount" | "charge", path: Path, order: boolean,
+  lineIds: ReadonlySet<string>, out: Array<Issue>
+): void => {
+  const seen = new Set<string>()
+  list.forEach((a, i) => {
+    const p = [...path, i]
+    if (seen.has(a.id)) out.push(issue("adjustment.duplicateId", [...p, "id"], `Duplicate ${kind} id ${JSON.stringify(a.id)}`, "Ids must be unique within one list"))
+    seen.add(a.id)
+    if (a._tag === "Percent") {
+      if (!Number.isSafeInteger(a.bps)) out.push(issue("count.notInteger", [...p, "bps"], `${a.bps} is not an integer`, "Percent is basis points: 12.5% → 1250"))
+      else if (a.bps < 0) out.push(issue(kind === "discount" ? "discount.percentRange" : "charge.negative", [...p, "bps"], `Percentage ${a.bps} is negative`, "Use 0 or more"))
+      else if (kind === "discount" && a.bps > 10000) out.push(issue("discount.percentRange", [...p, "bps"], `Discount ${a.bps} bps is over 100%`, "Use at most 10000 bps"))
+    } else {
+      if (typeof a.amount !== "bigint") out.push(issue("amount.notBigint", [...p, "amount"], "Money must be a bigint of minor units", "Write 1150n, not 11.5"))
+      else if (a.amount < 0n) out.push(issue(kind === "discount" ? "discount.negative" : "charge.negative", [...p, "amount"], `${kind} amount is negative`, kind === "discount" ? "A negative discount is a surcharge: use a Charge" : "A negative charge is an allowance: use a Discount"))
+      if (a.basis !== "exclusive" && a.basis !== "inclusive") out.push(issue("adjustment.basisMissing", [...p, "basis"], "A fixed amount needs a basis", "Say \"exclusive\" (net of tax) or \"inclusive\" (gross)"))
+      if (a.basis === "inclusive" && a.maxNet !== undefined) out.push(issue("adjustment.capNeedsNetBasis", [...p, "maxNet"], "A cap is a net amount and cannot bound a gross-basis amount", "Use basis \"exclusive\" with a cap"))
+    }
+    const lo = kind === "charge" ? (a as Charge).minNet : undefined
+    if ((a.maxNet !== undefined && a.maxNet < 0n) || (lo !== undefined && lo < 0n) || (lo !== undefined && a.maxNet !== undefined && lo > a.maxNet)) {
+      out.push(issue("adjustment.boundsInvalid", p, "Bounds must be 0 or more and min must not exceed max", "Fix minNet / maxNet"))
+    }
+    if (a.eligible !== undefined) {
+      const dup = new Set<string>()
+      for (const id of a.eligible) {
+        if (!lineIds.has(id)) out.push(issue("adjustment.unknownLine", [...p, "eligible"], `Unknown line ${JSON.stringify(id)}`, "List ids of lines on this order"))
+        if (dup.has(id)) out.push(issue("adjustment.duplicateLine", [...p, "eligible"], `Line ${JSON.stringify(id)} listed twice`, "List each eligible line once"))
+        dup.add(id)
+      }
+    }
+    if (kind === "charge") {
+      const c = a as Charge
+      if (c._tag === "Percent" && c.of !== undefined && (!OFS.includes(c.of) || (!order && c.of === "afterItemCharges"))) {
+        out.push(issue("charge.baseUnknown", [...p, "of"], `${JSON.stringify(c.of)} is not a calculation base here`,
+          `Use ${order ? OFS.join(", ") : "afterDiscounts, beforeDiscounts or afterCharges"}`))
+      }
+      if (order) {
+        if (c.tax === undefined) out.push(issue("charge.taxMissing", [...p, "tax"], "An order charge needs a tax class", "Set tax: Tax.vat({ bps }), Tax.exempt(), ... or \"proportional\""))
+        else if (c.tax !== "proportional") checkTax(c.tax, [...p, "tax"], out)
+        else if (c._tag === "Amount" && c.basis === "inclusive") out.push(issue("charge.inclusiveProportional", [...p, "basis"], "A gross amount cannot be split across tax classes", "Use basis \"exclusive\" or one tax class"))
+      }
+    }
+  })
+}
+
+const validate = (input: Input): Array<Issue> => {
+  const out: Array<Issue> = []
+  if (input.lines.length === 0 && input.mode !== "preview") out.push(issue("lines.empty", ["lines"], "An empty checkout cannot become an invoice", "Add a line, or use mode: \"preview\""))
+  const ids = new Set<string>()
+  input.lines.forEach((l, i) => {
+    const p: Path = ["lines", i]
+    if (ids.has(l.id)) out.push(issue("line.duplicateId", [...p, "id"], `Duplicate line id ${JSON.stringify(l.id)}`, "Give each line its own id"))
+    ids.add(l.id)
+    if (!Number.isSafeInteger(l.quantity)) out.push(issue("count.notInteger", [...p, "quantity"], `Quantity ${l.quantity} is not an integer`, "Quantities are unit steps: 1.25 kg → 1250 with Unit.kg"))
+    else if (l.quantity <= 0) out.push(issue("count.notPositive", [...p, "quantity"], `Quantity ${l.quantity} must be above 0`, "Remove the line instead of selling zero or negative"))
+    if (typeof l.unitPrice !== "bigint") out.push(issue("amount.notBigint", [...p, "unitPrice"], "Money must be a bigint of minor units", "Write 2850n for 28.50 SAR"))
+    else if (l.unitPrice < 0n) out.push(issue("price.negative", [...p, "unitPrice"], "Unit price is negative", "Use a Discount for money off"))
+    if (l.per !== undefined) {
+      if (!Number.isSafeInteger(l.per.quantity)) out.push(issue("count.notInteger", [...p, "per", "quantity"], "Price base is not an integer", "Use whole units, e.g. 100"))
+      else if (l.per.quantity <= 0) out.push(issue("per.notPositive", [...p, "per", "quantity"], "Price base must be above 0", "Use 1 or more"))
+    }
+    if (l.tax !== undefined) checkTax(l.tax, [...p, "tax"], out)
+    checkAdjustments(l.discounts ?? [], "discount", [...p, "discounts"], false, ids, out)
+    checkAdjustments(l.charges ?? [], "charge", [...p, "charges"], false, ids, out)
+  })
+  const lineIds = new Set(input.lines.map((l) => l.id))
+  checkAdjustments(input.discounts ?? [], "discount", ["discounts"], true, lineIds, out)
+  checkAdjustments(input.charges ?? [], "charge", ["charges"], true, lineIds, out)
+  if (input.prepaid !== undefined && input.prepaid < 0n) out.push(issue("prepaid.negative", ["prepaid"], "Prepaid amount is negative", "Use 0 or more"))
+  const pr = input.payableRounding
+  if (pr !== undefined && pr.amount !== 0n && pr.approved !== true) {
+    out.push(issue("rounding.unapproved", ["payableRounding"], "A nonzero payable rounding needs explicit approval", "Set approved: true once tax and accounting approve it"))
+  }
+  if (input.cashRounding !== undefined && input.cashRounding.increment <= 0n) out.push(issue("rounding.increment", ["cashRounding", "increment"], "Cash rounding increment must be above 0", "Use e.g. 5n for 0.05"))
+  return out
+}
+
+/** The tax a line without its own `tax` gets: the standard-rated entry, else the first, else outside scope. */
+const defaultTax = (state: State): Tax =>
+  state._tag !== "provided" ? { category: "O", bps: 0 }
+  : state.taxes.find((t) => t.category === "S") ?? state.taxes[0] ?? { category: "O", bps: 0 }
+
+const resolve = (input: Input, resolved: Resolved): ResolvedOrder => {
+  const fallback = defaultTax(resolved.taxes)
+  const lines: Array<ResolvedLine> = input.lines.map((l) => {
+    const unit = l.unit ?? Unit.piece
+    return {
+      id: l.id,
+      ...(l.name === undefined ? {} : { name: l.name }),
+      quantity: l.quantity, unit, unitPrice: l.unitPrice,
+      per: { quantity: l.per?.quantity ?? 1, unit: l.per?.unit ?? unit },
+      tax: l.tax ?? fallback,
+      priceIncludesTax: l.priceIncludesTax ?? resolved.options.pricesIncludeTax,
+      discounts: l.discounts ?? [], charges: l.charges ?? []
+    }
+  })
+  return {
+    currency: input.currency,
+    ...(input.merchant === undefined ? {} : { merchant: input.merchant }),
+    lines, discounts: input.discounts ?? [], charges: input.charges ?? [],
+    prepaid: input.prepaid ?? 0n, payableRounding: input.payableRounding?.amount ?? 0n,
+    ...(input.quotedPayable === undefined ? {} : { quotedPayable: input.quotedPayable }),
+    ...(input.cashRounding === undefined ? {} : { cashRounding: input.cashRounding }),
+    ...(input.tip === undefined ? {} : { tip: input.tip }),
+    ...(input.payment === undefined ? {} : { paymentMethod: input.payment.method }),
+    options: resolved.options,
+    taxSource: resolved.taxes._tag === "provided" ? "provided" : "none"
+  }
+}
+
+/** FNV-1a (64-bit) over canonical JSON: a stable content fingerprint, not a security hash. */
+const fingerprint = (value: unknown): string => {
+  const text = JSON.stringify(value, (_, v) => (typeof v === "bigint" ? `${v}n` : v))
+  let h = 0xcbf29ce484222325n
+  for (let i = 0; i < text.length; i++) h = ((h ^ BigInt(text.charCodeAt(i))) * 0x100000001b3n) & 0xffffffffffffffffn
+  return h.toString(16).padStart(16, "0")
+}
+
+export const compute = (input: Input, resolved: Resolved): Result.Result<Priced, PricingError> => {
+  if (resolved.taxes._tag === "unconfigured") return Result.fail(new TaxesNotConfigured({}))
+  const issues = validate(input)
+  if (issues.length > 0) return Result.fail(new InvalidInput({ issues }))
+  const order = resolve(input, resolved)
+  for (const [i, l] of order.lines.entries()) {
+    if (l.per.unit.dimension !== l.unit.dimension) {
+      return Result.fail(new UnitMismatch({ path: ["lines", i, "per"], quantityUnit: l.unit.code, priceUnit: l.per.unit.code }))
+    }
+  }
+  const calc: Calculated = calculate(order)
+  const late: Array<Issue> = []
+  if (calc.totals.prepaid > calc.totals.taxInclusive) {
+    late.push(issue("prepaid.exceedsTotal", ["prepaid"], "Prepaid amount is more than the invoice total", "Prepay at most the tax-inclusive total"))
+  }
+  if (late.length > 0) return Result.fail(new InvalidInput({ issues: late }))
+  const policy = { options: resolved.options, source: { taxes: order.taxSource } }
+  const body = {
+    currency: order.currency,
+    ...(order.merchant === undefined ? {} : { merchant: order.merchant }),
+    lines: calc.lines, documentDiscounts: calc.documentDiscounts, documentCharges: calc.documentCharges,
+    taxes: calc.taxes, adjustments: calc.adjustments, totals: calc.totals,
+    ...(calc.quote === undefined ? {} : { quote: calc.quote }),
+    policy
+  }
+  return Result.succeed(new Priced({ ...body, hash: fingerprint(body) }))
+}

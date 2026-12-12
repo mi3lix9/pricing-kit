@@ -1,0 +1,174 @@
+/**
+ * The shapes of an order: `Input` (facts) and `Priced` (the result). Every money
+ * field is a `bigint` of minor units; JSON writes it as an integer string and
+ * decodes it back.
+ */
+import { Schema } from "effect"
+import { Charge } from "../Charge.js"
+import { Currency } from "../Currency.js"
+import { Discount } from "../Discount.js"
+import { Options } from "../Pricing.js"
+import { Tax } from "../Tax.js"
+import { Unit } from "../Unit.js"
+
+const Minor = Schema.BigIntFromString
+
+export const Line = Schema.Struct({
+  /** Stable id: ties in allocation go to the lowest id, never to array position. */
+  id: Schema.String,
+  name: Schema.optionalKey(Schema.String),
+  /** Integer steps of the unit's precision: 1250 of `Unit.kg` is 1.250 kg. */
+  quantity: Schema.Number,
+  /** Defaults to `Unit.piece`. */
+  unit: Schema.optionalKey(Unit),
+  /** Price of one whole `unit` (or of `per`), in minor units. */
+  unitPrice: Minor,
+  /** Price base: `{ quantity: 100, unit: Unit.g }` prices per 100 g. Lets a price be below one minor unit. */
+  per: Schema.optionalKey(Schema.Struct({ quantity: Schema.Number, unit: Schema.optionalKey(Unit) })),
+  /** Defaults to the standard-rated entry of `Taxes`. */
+  tax: Schema.optionalKey(Tax),
+  /** Defaults to `Pricing.Options.pricesIncludeTax`. */
+  priceIncludesTax: Schema.optionalKey(Schema.Boolean),
+  /** An item sold with another (a service attached to goods); carried for the invoice, not priced. */
+  relatedTo: Schema.optionalKey(Schema.String),
+  discounts: Schema.optionalKey(Schema.Array(Discount)),
+  charges: Schema.optionalKey(Schema.Array(Charge))
+})
+export type Line = typeof Line.Type
+
+export const Input = Schema.Struct({
+  currency: Currency,
+  merchant: Schema.optionalKey(Schema.String),
+  /** `"preview"` allows an empty cart; `"checkout"` (default) does not. */
+  mode: Schema.optionalKey(Schema.Literals(["checkout", "preview"])),
+  lines: Schema.Array(Line),
+  /** Order discounts: document-level allowances allocated over eligible lines. */
+  discounts: Schema.optionalKey(Schema.Array(Discount)),
+  charges: Schema.optionalKey(Schema.Array(Charge)),
+  prepaid: Schema.optionalKey(Minor),
+  /** Explicit adjustment to the payable. Nonzero needs `approved: true`. */
+  payableRounding: Schema.optionalKey(Schema.Struct({ amount: Minor, approved: Schema.optionalKey(Schema.Boolean) })),
+  /** The payable the customer was shown. A mismatch is reported in `quote`, never fixed silently. */
+  quotedPayable: Schema.optionalKey(Minor),
+  cashRounding: Schema.optionalKey(Schema.Struct({
+    increment: Minor,
+    mode: Schema.Literals(["nearest", "up", "down"]),
+    /** Payment methods it applies to; absent = all. */
+    only: Schema.optionalKey(Schema.Array(Schema.String))
+  })),
+  tip: Schema.optionalKey(Schema.Union([
+    Schema.Struct({ amount: Minor }),
+    Schema.Struct({ bps: Schema.Number, of: Schema.Literals(["beforeTax", "afterTax"]) })
+  ])),
+  payment: Schema.optionalKey(Schema.Struct({ method: Schema.String }))
+})
+export type Input = typeof Input.Type
+
+export const PricedLine = Schema.Struct({
+  id: Schema.String,
+  name: Schema.optionalKey(Schema.String),
+  quantity: Schema.Number,
+  unit: Unit,
+  tax: Tax,
+  /** Quantity × price, rounded once; in net terms. */
+  merchandiseNet: Minor,
+  itemDiscountNet: Minor,
+  /** This line's share of order discounts. */
+  orderDiscountNet: Minor,
+  itemChargeNet: Minor,
+  /** merchandise − item discounts + item charges: the line as it appears on the invoice. */
+  invoiceNet: Minor,
+  /** invoiceNet − orderDiscountNet. */
+  effectiveNet: Minor,
+  /** VAT of invoiceNet rounded on its own (XML line VAT). */
+  lineVat: Minor,
+  /** This line's share of the bucket VAT (largest remainder): what the customer's receipt shows. */
+  attributedVat: Minor,
+  attributedGross: Minor
+})
+export type PricedLine = typeof PricedLine.Type
+
+export const DocumentDiscount = Schema.Struct({ id: Schema.String, tax: Tax, net: Minor })
+export const DocumentCharge = Schema.Struct({ id: Schema.String, tax: Tax, net: Minor, attributedVat: Minor })
+export const TaxBucket = Schema.Struct({ tax: Tax, net: Minor, vat: Minor })
+
+export const Applied = Schema.Struct({
+  scope: Schema.Literals(["line", "order"]),
+  kind: Schema.Literals(["discount", "charge"]),
+  id: Schema.String,
+  lineId: Schema.optionalKey(Schema.String),
+  /** Signed: negative for discounts. */
+  amount: Minor,
+  requestedNet: Schema.optionalKey(Minor),
+  requestedAmount: Schema.optionalKey(Minor),
+  requestedBasis: Schema.optionalKey(Schema.Literals(["exclusive", "inclusive"])),
+  appliedNet: Minor,
+  unappliedNet: Schema.optionalKey(Minor),
+  allocations: Schema.optionalKey(Schema.Array(Schema.Struct({ lineId: Schema.String, net: Minor }))),
+  grossAllocations: Schema.optionalKey(Schema.Array(Schema.Struct({ lineId: Schema.String, gross: Minor }))),
+  appliedGross: Schema.optionalKey(Minor)
+})
+export type Applied = typeof Applied.Type
+
+export const Totals = Schema.Struct({
+  lineNetTotal: Minor,
+  documentDiscountNet: Minor,
+  documentChargeNet: Minor,
+  taxExclusive: Minor,
+  vat: Minor,
+  taxInclusive: Minor,
+  prepaid: Minor,
+  payableRounding: Minor,
+  cashRounding: Minor,
+  tip: Minor,
+  payable: Minor
+})
+export type Totals = typeof Totals.Type
+
+export const Quote = Schema.Struct({ quotedPayable: Minor, difference: Minor, canCapture: Schema.Boolean })
+
+export const Policy = Schema.Struct({
+  options: Options,
+  source: Schema.Struct({ taxes: Schema.Literals(["provided", "none"]) })
+})
+
+/** The priced order. `payable` and every other amount are `bigint` minor units of `currency`. */
+export class Priced extends Schema.Class<Priced>("@pricing-kit/Order/Priced")({
+  currency: Currency,
+  merchant: Schema.optionalKey(Schema.String),
+  lines: Schema.Array(PricedLine),
+  documentDiscounts: Schema.Array(DocumentDiscount),
+  documentCharges: Schema.Array(DocumentCharge),
+  taxes: Schema.Array(TaxBucket),
+  adjustments: Schema.Array(Applied),
+  totals: Totals,
+  quote: Schema.optionalKey(Quote),
+  policy: Policy,
+  /** Content fingerprint of everything above: same input and policy, same hash. */
+  hash: Schema.String
+}) {
+  /** The order-level discount with this id, else the sum of its line-level uses. Amounts are negative. */
+  discount(ref: { readonly id: string } | string): { readonly id: string; readonly amount: bigint } {
+    return this.#applied("discount", typeof ref === "string" ? ref : ref.id)
+  }
+  /** The charge with this id (order charges summed over tax classes, else its line-level uses). */
+  charge(ref: { readonly id: string } | string): { readonly id: string; readonly amount: bigint } {
+    return this.#applied("charge", typeof ref === "string" ? ref : ref.id)
+  }
+  line(id: string): PricedLine {
+    const found = this.lines.find((l) => l.id === id)
+    if (!found) throw new Error(`No line ${JSON.stringify(id)} on this order`)
+    return found
+  }
+  #applied(kind: "discount" | "charge", id: string) {
+    const mine = this.adjustments.filter((a) => a.kind === kind && a.id === id)
+    const order = mine.find((a) => a.scope === "order")
+    if (kind === "charge") {
+      const doc = this.documentCharges.filter((c) => c.id === id)
+      if (doc.length > 0) return { id, amount: doc.reduce((s, c) => s + c.net, 0n) }
+    }
+    if (order) return { id, amount: order.amount }
+    if (mine.length === 0) throw new Error(`No ${kind} ${JSON.stringify(id)} on this order`)
+    return { id, amount: mine.reduce((s, a) => s + a.amount, 0n) }
+  }
+}
