@@ -40,6 +40,6 @@ export * as Quantity from "./Quantity.js"
 export * as Tax from "./Tax.js"
 export * as Taxes from "./Taxes.js"
 export * as Unit from "./Unit.js"
-export { FxRateMissing, InvalidInput, isPricingError, Issue, PricingError, TaxesNotConfigured, UnitMismatch } from "./Errors.js"
+export { FxRateMissing, InvalidInput, isPricingError, Issue, PricingError, RefundExceeded, TaxesNotConfigured, UnitMismatch } from "./Errors.js"
 
 export const version = "0.0.0"

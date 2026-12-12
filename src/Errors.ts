@@ -72,6 +72,21 @@ export class FxRateMissing extends Schema.TaggedError<FxRateMissing>()("FxRateMi
   }
 }
 
-export const PricingError = Schema.Union([InvalidInput, TaxesNotConfigured, UnitMismatch, FxRateMissing])
+/** A refund asks for more than is left of the original: quantity (steps) or amount (minor units). */
+export class RefundExceeded extends Schema.TaggedError<RefundExceeded>()("RefundExceeded", {
+  what: Schema.Literals(["quantity", "amount"]),
+  path: Path,
+  requested: Schema.BigIntFromString,
+  available: Schema.BigIntFromString
+}) {
+  override get message() {
+    return `Cannot refund ${this.requested} ${this.what === "amount" ? "minor units" : "unit steps"}: ${this.available} left`
+  }
+  get fix() {
+    return `Request at most ${this.available}`
+  }
+}
+
+export const PricingError = Schema.Union([InvalidInput, TaxesNotConfigured, UnitMismatch, FxRateMissing, RefundExceeded])
 export type PricingError = typeof PricingError.Type
 export const isPricingError = Schema.is(PricingError)

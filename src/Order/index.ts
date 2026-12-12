@@ -15,6 +15,7 @@ import * as Taxes from "../Taxes.js"
 import { Input } from "./Model.js"
 
 export * from "./Model.js"
+export * from "./Refund.js"
 
 const format = SchemaIssue.makeFormatterStandardSchemaV1()
 
