@@ -98,6 +98,8 @@ All issues are reported together: fix the whole list, then retry.
 | `ref.unknown` | `apply` / `block` names a rule not in `Rules` | The fix suggests the nearest id |
 | `options.timeZone` | Not an IANA zone | `"Asia/Riyadh"` |
 | `RuleConflict` (tag) | Same priority, cannot combine | `priority`, or `combinesWith` |
+| `rule.conflict`, `unit.mismatch`, `fx.rateMissing` | `Order.check` reports `RuleConflict`, `UnitMismatch`, `FxRateMissing` as issues (`ok: false`) | As the tag of the same name |
+| `SourceUnavailable` (tag) | A loader (`source`: `rules`, `taxes`, `catalog`, `fx`) could not answer | Check the source and retry; the order was not priced |
 
 ## Refunds and splits
 

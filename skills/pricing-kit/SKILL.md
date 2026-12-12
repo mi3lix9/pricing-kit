@@ -24,10 +24,10 @@ Related skills: `pricing-kit-integration` (database catalog and rules, loaders, 
 | Import | What |
 |---|---|
 | `pricing-kit` | Effect API: `Order`, `Discount`, `Charge`, `Tax`, `Taxes`, `Rules`, `Match`, `Catalog`, `Currency`, `Currencies`, `Money`, `Fx`, `FxRates`, `Unit`, `Quantity`, `Preset`, `Pricing`, error classes |
-| `pricing-kit/promise` | `PricingClient.make({ layer })`: `price`, `refund`, `split` with Promises; failures reject with the tagged error |
-| `pricing-kit/testing` | `PricingTest.layer({ taxes?, options?, now? })`: a ready KSA test policy |
-| `pricing-kit/advanced` | `Engine.compute` (pure, sync), `Rational`, `Allocate` |
-| `pricing-kit/fatoora` | `Fatoora.simplified`, `.standard`, `.creditNote`: priced order or refund to fatoora-kit invoice input <!-- verify after merge --> |
+| `pricing-kit/promise` | `PricingClient.make({ layer })`: `price`, `check`, `refund`, `split` with Promises; failures reject with the tagged error |
+| `pricing-kit/testing` | `PricingTest.layer({ now?, options?, taxes?, rules?, catalog?, fx? })`: a ready KSA test policy |
+| `pricing-kit/advanced` | `Engine.compute` (pure, sync), `resolveCatalog` + `CatalogFacts` (catalog step without Effect), `Rational`, `Allocate` |
+| `pricing-kit/fatoora` | `Fatoora.simplified`, `.standard`, `.creditNote`: priced order or refund to fatoora-kit invoice input |
 
 ## Hard rules
 
@@ -108,7 +108,7 @@ JSON: `Schema.encodeSync(Order.Priced)(priced)` writes integer strings for money
 
 ## Errors
 
-Seven tags: `InvalidInput` (all issues at once, each `{ code, path, message, fix }`), `TaxesNotConfigured`, `UnitMismatch`, `CatalogUnavailable` (never a zero price), `RuleConflict`, `FxRateMissing`, `RefundExceeded`. Effect: `Effect.catchTag`. Promise: `instanceof` or `isPricingError`. Codes and fixes: `pricing-kit-troubleshooting`.
+Eight tags: `InvalidInput` (all issues at once, each `{ code, path, message, fix }`), `TaxesNotConfigured`, `UnitMismatch`, `CatalogUnavailable` (never a zero price), `SourceUnavailable` (a loader is down: retry), `RuleConflict`, `FxRateMissing`, `RefundExceeded`. Effect: `Effect.catchTag`. Promise: `instanceof` or `isPricingError`. Codes and fixes: `pricing-kit-troubleshooting`.
 
 ## Do not
 

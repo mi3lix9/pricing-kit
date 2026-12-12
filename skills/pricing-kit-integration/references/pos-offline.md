@@ -20,7 +20,7 @@ A POS prices for the screen with no network, and the server confirms.
 5. **Show** `priced.totals.payable`, `priced.explain` and `priced.available` (manual discounts as buttons).
 6. **Keep** the `Priced` (`Schema.encodeSync(Order.Priced)`) with the sale.
 
-With no Effect runtime at all, `Engine.compute` prices lines that carry their own `unitPrice`, `tax` and `name` (resolve menu items yourself). <!-- verify after merge: a catalog resolver for Engine.compute is being added -->
+With no Effect runtime at all, `resolveCatalog(input, menu, options)` turns catalog lines into priced ones (`CatalogFacts`), then `Engine.compute(input, { options, taxes, catalog })` prices them. Both are in `pricing-kit/advanced`.
 
 ## Sending to the server
 

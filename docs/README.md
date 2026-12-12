@@ -44,7 +44,7 @@ program.pipe(Effect.provide(Preset.Ksa))
 | [Promise API](09-promise-api.md) | Using pricing-kit without Effect; abort signals |
 | [Testing](10-testing.md) | `PricingTest`, frozen clocks, golden tests of your own |
 | [Runtimes](14-runtimes.md) | Node, Bun, Workers, React Native, browsers |
-| [fatoora-kit integration](15-fatoora.md) | From a priced order to a ZATCA invoice <!-- verify after merge --> |
+| [fatoora-kit integration](15-fatoora.md) | From a priced order to a ZATCA invoice |
 
 ## 📚 Reference
 
@@ -61,7 +61,7 @@ program.pipe(Effect.provide(Preset.Ksa))
 | `pricing-kit` | `Order`, `Discount`, `Charge`, `Tax`, `Taxes`, `Rules`, `Match`, `Catalog`, `Currency`, `Currencies`, `Money`, `Fx`, `FxRates`, `Unit`, `Quantity`, `Preset`, `Pricing` and all errors |
 | `pricing-kit/promise` | `PricingClient` |
 | `pricing-kit/testing` | `PricingTest` |
-| `pricing-kit/advanced` | `Engine`, `Rational`, `Allocate` |
-| `pricing-kit/fatoora` | `Fatoora.simplified`, `Fatoora.standard`, `Fatoora.creditNote` <!-- verify after merge --> |
+| `pricing-kit/advanced` | `Engine`, `resolveCatalog`, `CatalogFacts`, `Rational`, `Allocate` |
+| `pricing-kit/fatoora` | `Fatoora.simplified`, `Fatoora.standard`, `Fatoora.creditNote`, `Fatoora.totals` |
 
 Next: [Getting started](01-getting-started.md)

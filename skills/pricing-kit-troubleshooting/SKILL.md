@@ -100,7 +100,7 @@ Work down this list; most surprises are one of the first three.
 | `Layer.mergeAll(Preset.Ksa, Pricing.layer(x))` loses KSA settings | The second layer replaces the options with defaults + `x` | `Preset.ksa(x)` |
 | `Taxes.make` loader ignored | A fixed `Taxes` layer (or `Preset.ksa`) is also provided and wins | Use `Pricing.layer(...)` with the loader |
 | A cached loader returns another merchant's data | The loader depends on something the cache key ignores | Load by merchant only |
-| A rule loader never errors but orders fail | It has no error channel: a defect (`Effect.orDie`) is a failed order | Catch in the loader |
+| Orders fail `SourceUnavailable` | A loader (`rules`, `taxes`, `fx`, `catalog`) could not answer | Check the source and retry |
 | `priced.hash` changed between runs | Rules were consulted and the instant moved (`pricedAt` is in the hash) | Pass `at` |
 | Over-reversal in `cumulative.overReversal` | Separate credit notes would each round VAT up | Use `Order.refund` with `previous`; take the cumulative VAT |
 

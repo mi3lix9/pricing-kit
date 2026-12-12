@@ -17,6 +17,7 @@ if (result._tag === "Success") result.success.totals.payable // 26450n
 | Module | What |
 |---|---|
 | [`Engine`](#engine) | `Engine.compute`: pure, synchronous pricing |
+| [`resolveCatalog`](#-a-catalog-without-effect) | The catalog step of `Order.price`, synchronous |
 | [`Rational`](#rational) | Exact `bigint` rationals with named rounding |
 | [`Allocate`](#allocate) | Largest-remainder allocation |
 
@@ -33,7 +34,7 @@ if (result._tag === "Success") result.success.totals.payable // 26450n
 | `rules` | `{ rules, pricedAt, source }`: the rules in force and the instant to check them at. `pricedAt` is a `DateTime.Utc`. Absent: no rules are consulted |
 | `rates` | A `ReadonlyMap` of FX rates keyed `"from>to"`: `new Map([["USD>SAR", { from: 100, to: 375 }]])` |
 | `currencies` | Currencies a JSON code resolves against. Default: ISO 4217 |
-| `catalog` | Facts the catalog resolver attached to lines. Produced by `Order.price` <!-- verify after merge: a catalog resolver for `Engine.compute` is being added to `pricing-kit/advanced` --> |
+| `catalog` | `CatalogFacts`: what the catalog resolver attached to lines. Produced by `resolveCatalog` (below), or by `Order.price` |
 
 ```ts
 import { DateTime } from "effect"
@@ -64,6 +65,36 @@ export const result = Engine.compute(
 Line `a` gets 10.00 off, and line `b` is 10.00 USD converted to 37.50 SAR.
 
 Without `rules`, `priced.pricedAt` is absent and the clock never matters. Pass `pricedAt` to consult rules.
+
+## 🍔 A catalog without Effect
+
+`resolveCatalog(input, items, options)` is the catalog step `Order.price` runs before the engine. It turns lines that name a catalog item (and their modifiers) into plain priced lines, and returns `CatalogFacts` to freeze on the result. Then `Engine.compute(..., { catalog })`:
+
+```ts
+import { Result } from "effect"
+import { Catalog, Currency, Pricing, Tax } from "pricing-kit"
+import { Engine, resolveCatalog } from "pricing-kit/advanced"
+
+const menu: ReadonlyArray<Catalog.Item> = [
+  { id: "latte", name: "Latte", version: "7", categories: ["drinks"], variants: [{ id: "regular", name: "Regular", price: 1400n }] }
+]
+
+export const price = () => {
+  const resolved = resolveCatalog(
+    { currency: Currency.SAR, lines: [{ id: "l1", quantity: 2, item: { id: "latte" } }] },
+    menu,
+    Pricing.defaults
+  )
+  if (Result.isFailure(resolved)) throw resolved.failure // InvalidInput: item.unknown, variant.unknown, ...
+  return Engine.compute(resolved.success.input, {
+    options: Pricing.defaults,
+    taxes: { _tag: "provided", taxes: [Tax.vat({ bps: 1500 })] },
+    catalog: resolved.success.catalog
+  })
+}
+```
+
+`items` is a `ReadonlyArray<Catalog.Item>` (`undefined` means no catalog). Pass `catalog` to `compute` so the result freezes the item facts and versions, as `Order.price` does: refunds and splits then reuse them, never the catalog.
 
 ## Rational
 

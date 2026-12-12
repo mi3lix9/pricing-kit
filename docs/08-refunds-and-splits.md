@@ -54,7 +54,7 @@ The payable is 60.50 and the VAT 7.89.
 | `fees` | Per document charge: `index`, `id`, `tax`, `net`, `vat` |
 | `returnAmounts` | Money going back to the customer, VAT included: `goods`, `fees`, `total` |
 | `netAmounts` | The ledger side: `net` (fees included), `vat`, `discounts` unwound, `fees` |
-| `standaloneVat` | The VAT an independent credit note for just this refund's net would carry |
+| `standaloneVat` | The VAT an independent credit note for just this refund's net would carry: rounded once per (category, rate) bucket, like an invoice |
 | `cumulative` | Everything refunded so far, this refund included, plus `overReversal` |
 | `remaining` | What is left to refund: `net`, `vat`, `discounts`, `fees`, `gross` |
 | `fx` | This refund in each report currency, at the frozen rate |

@@ -1,6 +1,6 @@
 # pricing-kit API cheat sheet
 
-Source of truth: `node_modules/pricing-kit/src/` (types and TSDoc). Effect functions return `Effect`; the Promise API mirrors `price`, `refund`, `split`.
+Source of truth: `node_modules/pricing-kit/src/` (types and TSDoc). Effect functions return `Effect`; the Promise API mirrors `price`, `check`, `refund`, `split`.
 
 ## `Order`
 
@@ -55,7 +55,7 @@ Source of truth: `node_modules/pricing-kit/src/` (types and TSDoc). Effect funct
 
 ## Promise (`pricing-kit/promise`)
 
-`PricingClient.make({ layer })` returns `{ price, refund, split, dispose }` (and `Symbol.asyncDispose`). Each takes `{ signal }` last. One lazy `ManagedRuntime` per client.
+`PricingClient.make({ layer })` returns `{ price, check, refund, split, dispose }` (and `Symbol.asyncDispose`). Each takes `{ signal }` last. One lazy `ManagedRuntime` per client.
 
 ## Testing (`pricing-kit/testing`)
 
@@ -67,8 +67,10 @@ Source of truth: `node_modules/pricing-kit/src/` (types and TSDoc). Effect funct
 
 ## Errors
 
-`InvalidInput { issues }`, `TaxesNotConfigured`, `UnitMismatch { path, quantityUnit, priceUnit }`, `CatalogUnavailable { reason, id?, cause? }`, `RuleConflict { rules, lineId? }`, `FxRateMissing { from, to, path }`, `RefundExceeded { what, path, requested, available }`. `isPricingError(x)`. Every one has `message` and `fix`.
+`InvalidInput { issues }`, `TaxesNotConfigured`, `UnitMismatch { path, quantityUnit, priceUnit }`, `CatalogUnavailable { reason, id?, cause? }`, `SourceUnavailable { source, cause? }`, `RuleConflict { rules, lineId? }`, `FxRateMissing { from, to, path }`, `RefundExceeded { what, path, requested, available }`. `isPricingError(x)`. Every one has `message` and `fix`.
 
-## Fatoora (`pricing-kit/fatoora`) <!-- verify after merge -->
+## Fatoora (`pricing-kit/fatoora`)
 
-`Fatoora.simplified(priced, { number, ... })`, `Fatoora.standard(priced, { number, buyer, ... })`, `Fatoora.creditNote(refund, { original, number, reason })`. Fails `TotalsMismatch` or `InvalidInput`. `Order.check` (pre-flight validation of an input) is also being added <!-- verify after merge -->.
+`Fatoora.simplified(priced, { number, ... })`, `Fatoora.standard(priced, { number, buyer, ... })`, `Fatoora.creditNote(refund, { priced, original, number, reason, ... })` (`original` is the invoice reference `{ number, uuid?, issueDate?, issueTime? }`), `Fatoora.totals(input)`. Fail `FatooraError`: `TotalsMismatch`, `ExemptionCodeInvalid`, `NotExpressible`. Z and E lines need a VATEX code; O defaults to `VATEX-SA-OOS`; a non-SAR order needs `rate`.
+
+`Order.check(input)` returns `Order.Checked { ok, issues, available, explain }`; the Promise twin is `pricing.check(input, { signal })`.

@@ -90,6 +90,14 @@ export const burger = {
 
 `quantity` and `included` are per one parent unit, so 2 burgers with 1 cheese each is 2 cheeses. A modifier has its own `tax` (default: the parent's). Catalog modifiers are chosen by `{ option, quantity }` ([Catalog](06-catalog.md#-modifiers)).
 
+The parent's `PricedLine.modifiers` lists every modifier sold with it, **free ones too** (for receipts and kitchen tickets):
+
+```ts
+// { id: "cheese", name: "Cheese", quantity: 2, free: 1, charged: 1, line: "l1/cheese" }
+```
+
+`quantity` is the total over the line's quantity, `free` was covered by `included`, `charged` is priced on `line` (absent when all of it was free).
+
 ## 🏷️ Discounts
 
 | Constructor | Meaning |
@@ -201,6 +209,30 @@ Tips, prepaid, payable rounding and cash rounding are not part of the invoice an
 
 ## 👀 Preview
 
-`mode: "preview"` prices an empty cart as zeros, for a cart that is still being built. `Order.check` (a pre-flight check of an input, before pricing) is being added. <!-- verify after merge -->
+`mode: "preview"` prices an empty cart as zeros, for a cart that is still being built. 
+
+## 🔎 Check before pricing
+
+`Order.check(input)` asks the same questions as `price`, before checkout, and returns data instead of failing:
+
+```ts
+import { Effect } from "effect"
+import { Order } from "pricing-kit"
+
+declare const input: Order.Input
+
+export const checked = Order.check(input).pipe(
+  Effect.map((c) => (c.ok ? c.available : c.issues.map((i) => `${i.path.join(".")}: ${i.code}`)))
+)
+```
+
+| `Order.Checked` | |
+|---|---|
+| `ok` | `true` when `price` would succeed |
+| `issues` | When `ok` is false: input problems (the `InvalidInput` issues), `rule.conflict`, `unit.mismatch`, `fx.rateMissing` |
+| `available` | Manual rules staff could still apply, per line |
+| `explain` | Rules that matched but did not apply, and why. A rejected rule is data, never an issue |
+
+`check` still fails `TaxesNotConfigured` and [`SourceUnavailable`](11-errors.md#sourceunavailable): those are the deployment, not the order. The Promise twin is `pricing.check(input, { signal })`.
 
 Next: [Taxes](04-taxes.md)

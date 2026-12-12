@@ -14,7 +14,7 @@ Row shape (a JSON column): the schema of `Discount.Discount` or `Charge.Charge`,
 
 ```ts
 import { Effect, Layer, Schema } from "effect"
-import { Charge, Discount, Rules } from "pricing-kit"
+import { Charge, Discount, Rules, SourceUnavailable } from "pricing-kit"
 
 declare const db: { activeRules(merchant: string | undefined): Promise<ReadonlyArray<{ json: unknown }>> }
 
@@ -24,7 +24,7 @@ const decodeRule = Schema.decodeUnknownEffect(Schema.toType(Schema.Union([Discou
 const load = (merchant: string | undefined) =>
   Effect.tryPromise(() => db.activeRules(merchant)).pipe(
     Effect.flatMap((rows) => Effect.forEach(rows, (row) => decodeRule(row.json))),
-    Effect.orDie // a loader has no error channel: a bad row or a down database fails the order as a defect, never as a wrong price
+    Effect.mapError((cause) => new SourceUnavailable({ source: "rules", cause })) // the order is not priced, never a wrong price
   )
 
 export const RulesLive = Layer.unwrap(
@@ -34,7 +34,7 @@ export const RulesLive = Layer.unwrap(
 
 - Money fields are integer strings in JSON (`"amount": "1000"`); dates are ISO strings.
 - The loader sees the first caller's query on a cache miss, so load by merchant only. `valid`, `hours` and `conditions` are applied by the engine at `priced.pricedAt`.
-- To retry or serve stale data instead of failing, replace `Effect.orDie` with your policy: `Effect.retry`, `Effect.catch` returning the last good list.
+- To retry or serve stale data instead of failing, replace `Effect.mapError` with your policy: `Effect.retry`, `Effect.catch` returning the last good list. `Taxes.make` and `FxRates.Source.rate` fail the same `SourceUnavailable` (`source: "taxes"` / `"fx"`).
 
 ## Taxes per merchant
 

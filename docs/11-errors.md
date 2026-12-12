@@ -20,11 +20,12 @@ Every error is a tagged class with a `_tag`. Catch by tag with `Effect.catchTag`
 | [`TaxesNotConfigured`](#taxesnotconfigured) | No | `Order.price` |
 | [`UnitMismatch`](#unitmismatch) | No | `Order.price` |
 | [`CatalogUnavailable`](#catalogunavailable) | **Yes** (`failed`) | `Order.price` with a catalog |
+| [`SourceUnavailable`](#sourceunavailable) | **Yes** | `Order.price` with a loader (`Rules.make`, `Taxes.make`, `FxRates`) |
 | [`RuleConflict`](#ruleconflict) | No | `Order.price` with rules |
 | [`FxRateMissing`](#fxratemissing) | Depends | `Order.price` with foreign prices or report currencies |
 | [`RefundExceeded`](#refundexceeded) | No | `Order.refund` |
 
-`PricingError` is the union of the seven. `isPricingError(value)` tells them from a defect.
+`PricingError` is the union of the eight. `isPricingError(value)` tells them from a defect.
 
 ## `InvalidInput`
 
@@ -60,6 +61,16 @@ An `Issue` is `{ code, path, message, fix }`. `path` points into the input: `["l
 | When | `failed`: the catalog lookup threw or rejected. `invalid`: a row did not decode as `Catalog.Item` (`id` is the row). **Never a zero price**: the order is not priced |
 | Do | `failed`: check the source (database, network) and retry. `invalid`: map your rows to `Catalog.Item` (money is `bigint`, ids and names are strings) |
 
+## `SourceUnavailable`
+
+| | |
+|---|---|
+| Fields | `source: "rules" \| "taxes" \| "catalog" \| "fx"`, `cause?` |
+| When | A loader you provided (`Rules.make`, `Taxes.make`, `FxRates.Source.rate`) could not answer. A catalog source still fails `CatalogUnavailable` |
+| Do | Check the source (database, network) and retry. The order was not priced |
+
+`Order.check` fails with it too: a source that is down is not an input problem.
+
 ## `RuleConflict`
 
 | | |
@@ -75,6 +86,18 @@ An `Issue` is `{ code, path, message, fix }`. `path` points into the input: `["l
 | Fields | `from`, `to`, `path` |
 | When | A price in another currency, or a report currency, needs a rate the `FxRates` service does not have. The default has none |
 | Do | Provide `Fx.fixed({ base, rates })` or `Fx.layer(source)`. If the source is down, retry |
+
+## Issues from `Order.check`
+
+`Order.check` does not fail on these: it returns them as `Checked.issues` with `ok: false`. They are the `InvalidInput` issues plus the other order failures, as issue codes:
+
+| Code | The failure it stands for | Do |
+|---|---|---|
+| `rule.conflict` | [`RuleConflict`](#ruleconflict) | Give one rule a higher `priority`, or `combinesWith` |
+| `unit.mismatch` | [`UnitMismatch`](#unitmismatch) | A `per` in the same dimension as the line's `unit` |
+| `fx.rateMissing` | [`FxRateMissing`](#fxratemissing) | Provide the rate |
+
+`TaxesNotConfigured` and [`SourceUnavailable`](#sourceunavailable) still fail `check`.
 
 ## `RefundExceeded`
 

@@ -29,9 +29,11 @@ A complete test policy: `Preset.Ksa`, so prices include 15% VAT, half-up roundin
 | `options` | A deep patch over the KSA options, as in `Preset.ksa(options)`: `{ pricesIncludeTax: false }` |
 | `now` | Freeze the `Clock` at this instant (ISO string, epoch millis or `Date`) |
 
-More options (`rules`, `catalog`, `fx`) join as those services land. <!-- verify after merge -->
+| `rules` | The merchant's rules, as `Rules.layer`. Default: none |
+| `catalog` | A static menu (`Catalog.Item[]` or `Catalog.Menu`), as `Catalog.layer`. Default: no catalog |
+| `fx` | Fixed rates, as `Fx.fixed`. Default: none (converting fails `FxRateMissing`) |
 
-Until then, compose the real layers next to it:
+One layer prices a whole order. To bring your own loaders instead, compose the real layers next to it:
 
 ```ts
 import { Effect, Layer } from "effect"

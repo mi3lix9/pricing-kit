@@ -77,7 +77,7 @@ Rules are JSON. Store them as rows (a JSON column is fine), decode with the sche
 
 Decode a row with `Schema.toType(Schema.Union([Discount.Discount, Charge.Charge]))`. Rows need `kind: "discount" | "charge"`, `_tag: "Percent" | "Amount"`, bigint money as integer strings and ISO dates. See [references/loaders.md](references/loaders.md) for the full loader with decoding, caching and failure handling.
 
-A rule loader has **no error channel**: catch your own failures. Decide per failure: retry, serve a stale copy, or `Effect.orDie` (the order fails as a defect, not a wrong price).
+A loader (`Rules.make`, `Taxes.make`, `FxRates.Source.rate`) fails with `SourceUnavailable({ source })` when it cannot answer. Decide per failure: retry, serve a stale copy, or fail it (the order is not priced, never a wrong price).
 
 ## 4. Per-merchant taxes
 

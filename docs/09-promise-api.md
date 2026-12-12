@@ -33,6 +33,7 @@ try {
 | Method | Effect twin | |
 |---|---|---|
 | `price(input, options?)` | `Order.price` | `Promise<Order.Priced>` |
+| `check(input, options?)` | `Order.check` | `Promise<Order.Checked>` |
 | `refund(priced, request, options?)` | `Order.refund` | `Promise<Order.Refund>` |
 | `split(priced, request, options?)` | `Order.split` | `Promise<Order.Split>` |
 | `dispose()` | | Release the runtime and the layer's resources. Idempotent |
@@ -62,7 +63,7 @@ export const pricing = PricingClient.make({
 })
 ```
 
-`Catalog.fromPromise` turns a rejection into `CatalogUnavailable { reason: "failed" }`. A loader for taxes or rules has no error channel, so catch your own failures (`Effect.orDie` turns one into a defect).
+`Catalog.fromPromise` turns a rejection into `CatalogUnavailable { reason: "failed" }`. A loader for taxes, rules or FX fails `SourceUnavailable { source }`, which rejects the call: retry it.
 
 Merge layers that set the same service with care: `Layer.mergeAll(Preset.Ksa, Pricing.layer(patch))` replaces the preset's options. Use `Preset.ksa(patch)`.
 
@@ -77,7 +78,7 @@ Failures reject with the **same tagged error classes** the Effect API fails with
 | An aborted signal | `signal.reason` |
 | A defect (a bug, a thrown value in your loader) | The thrown value |
 
-`isPricingError(value)` is true for any of the seven pricing errors. Everything else is a bug or an abort: rethrow it.
+`isPricingError(value)` is true for any of the eight pricing errors. Everything else is a bug or an abort: rethrow it.
 
 ## 🔁 With another runtime
 

@@ -171,7 +171,7 @@ priced.available // [{ lineId: "l1", rules: ["staff"] }]: manual rules on offer 
 | `Rules.with([...])` | Rules for one effect |
 | `Rules.none` | No rules (the default) |
 
-A loader gets `{ merchant, channel, customer, at }` and has no error channel: handle your own failures. Prefer one that depends on the merchant only, so it can be cached.
+A loader gets `{ merchant, channel, customer, at }` and fails `SourceUnavailable({ source: "rules" })` when it cannot answer. Prefer one that depends on the merchant only, so it can be cached.
 
 ```ts
 import { Effect, Layer } from "effect"

@@ -55,7 +55,7 @@ export const branchTaxes = Taxes.make((query) =>
 )
 ```
 
-A loader gets `{ merchant, channel, customer, at }` and returns the tax set. It has no error channel: handle your own failures (retry, `Effect.orDie`). A loader runs only while `Taxes` is unconfigured, so a fixed `Taxes.layer` wins over it. `Taxes.cached` keys on merchant, channel and customer groups, never on `at` or the customer id: a loader that depends on those must not be cached.
+A loader gets `{ merchant, channel, customer, at }` and returns the tax set. When it cannot answer, fail `SourceUnavailable({ source: "taxes" })`: the order is not priced and the caller can retry. A loader runs only while `Taxes` is unconfigured, so a fixed `Taxes.layer` wins over it. `Taxes.cached` keys on merchant, channel and customer groups, never on `at` or the customer id: a loader that depends on those must not be cached.
 
 ## 💸 Inclusive and exclusive prices
 
@@ -75,6 +75,32 @@ VAT is then computed on the net. So an inclusive price round-trips only when the
 | 2 × 28.00 | 48.70 | 7.31 | **56.01** |
 
 The last row is not a bug: 56.00 ÷ 1.15 = 48.6957 → 48.70, and 48.70 × 15% = 7.305 → 7.31. The sticker price and the VAT-on-net rule cannot both hold to the halala. Use `quotedPayable` to catch it ([Orders](03-orders.md#quote-protection)), or sell the unit price that gives the total you want. See [Errors](11-errors.md#-my-total-is-off-by-one-halala).
+
+### Prices that include VAT
+
+At 15% some gross prices have **no 2-decimal net** whose bucket VAT lands exactly on the gross. 2 × 28.00 is one: the payable is 56.01, not 56.00. To charge exactly 56.00, say so in the order, and have tax and accounting approve it:
+
+```ts
+import { Effect } from "effect"
+import { Currency, Order, Preset } from "pricing-kit"
+
+export const priced = Order.price({
+  currency: Currency.SAR,
+  lines: [{ id: "l1", quantity: 2, unitPrice: 2800n }],
+  payableRounding: { amount: -1n, approved: true }, // 56.01 → 56.00; without `approved`: rounding.unapproved
+  quotedPayable: 5600n // what the customer was shown
+}).pipe(Effect.provide(Preset.Ksa))
+```
+
+| | Without `payableRounding` | With `-1n`, approved |
+|---|---:|---:|
+| `taxExclusive` | 48.70 | 48.70 |
+| `vat` | 7.31 | 7.31 |
+| `taxInclusive` | 56.01 | 56.01 |
+| `payable` | 56.01 | **56.00** |
+| `quote` | `{ quotedPayable: 5600n, difference: 1n, canCapture: false }` | `{ quotedPayable: 5600n, difference: 0n, canCapture: true }` |
+
+The tax figures never change: only the payable does. `payableRounding` is **on the invoice** as BT-114 ([fatoora-kit integration](15-fatoora.md)). For a cash payment, `cashRounding` (`{ increment: 5n, mode: "down" }`) also reaches 56.00, but stays off the invoice. `quote` never fixes a mismatch silently: with `canCapture: false`, do not charge the quoted amount.
 
 ## 🪣 VAT per bucket
 

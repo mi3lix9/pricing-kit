@@ -125,9 +125,9 @@ The input carries **facts**. The context carries **policy**. The same input unde
 |---|---|
 | `pricing-kit` | `Order`, `Discount`, `Charge`, `Tax`, `Taxes`, `Rules`, `Match`, `Catalog`, `Currency`, `Money`, `Fx`, `Unit`, `Preset`, `Pricing` and every error |
 | `pricing-kit/promise` | `PricingClient`: the same operations with Promises; failures reject with the tagged error |
-| `pricing-kit/testing` | `PricingTest.layer`: a ready test policy with an optional frozen clock |
-| `pricing-kit/advanced` | `Engine.compute` (pure, synchronous), `Rational` with named rounding, `Allocate` |
-| `pricing-kit/fatoora` | Turns a priced order or refund into [fatoora-kit](https://github.com/mi3lix9/fatoora-kit) invoice input <!-- verify after merge --> |
+| `pricing-kit/testing` | `PricingTest.layer`: a ready test policy: taxes, options, rules, catalog, FX and an optional frozen clock |
+| `pricing-kit/advanced` | `Engine.compute` (pure, synchronous), `resolveCatalog` and `CatalogFacts`, `Rational` with named rounding, `Allocate` |
+| `pricing-kit/fatoora` | Turns a priced order or refund into [fatoora-kit](https://github.com/mi3lix9/fatoora-kit) invoice input, totals checked to the halala |
 
 ## 🔌 Bring your own policy
 
@@ -158,7 +158,7 @@ The input carries **facts**. The context carries **policy**. The same input unde
 | 🛠️ [Advanced](docs/12-advanced.md) | `Engine.compute`, `Rational`, `Allocate` |
 | ✅ [Accuracy](docs/13-accuracy.md) | How we prove correctness |
 | 📱 [Runtimes](docs/14-runtimes.md) | Node, Bun, Workers, React Native, browsers |
-| 🧾 [fatoora-kit integration](docs/15-fatoora.md) | From a priced order to a ZATCA invoice <!-- verify after merge --> |
+| 🧾 [fatoora-kit integration](docs/15-fatoora.md) | From a priced order to a ZATCA invoice |
 
 ## 🤖 Agent skills
 

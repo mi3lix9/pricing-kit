@@ -80,7 +80,7 @@ A catalog item lists modifier lists, each with options:
 | `included` | Quantity per parent unit that is free, consumed in the order the line selects options |
 | `options[].price`, `.tax` | Minor units; own tax class, else the parent line's |
 
-A line selects with `{ option: "cheese", quantity: 2 }`. Quantity and `included` are per one parent unit, so 2 double burgers with `included: 1` and 2 cheeses each charge `(2 − 1) × 2 = 2` cheeses. Each charged modifier becomes its own line `<lineId>/<option>` with `relatedTo: "<lineId>"`; a modifier fully covered by `included` produces no line. In the example above: line `l1` is 2 × 31.00, `l1/cheese` is 2 × 2.00.
+A line selects with `{ option: "cheese", quantity: 2 }`. Quantity and `included` are per one parent unit, so 2 double burgers with `included: 1` and 2 cheeses each charge `(2 − 1) × 2 = 2` cheeses. Each charged modifier becomes its own line `<lineId>/<option>` with `relatedTo: "<lineId>"`; a modifier fully covered by `included` produces no line, but is still listed in the parent's `PricedLine.modifiers` (`{ id, name, quantity, free, charged, line? }`) so a receipt can print it. In the example above: line `l1` is 2 × 31.00, `l1/cheese` is 2 × 2.00.
 
 ## ✏️ Price overrides
 
@@ -162,7 +162,7 @@ A POS that must price with no network needs the catalog and policy on the device
 
 - Ship the menu as a `Catalog.Menu` JSON file, decode it once, and use `Catalog.layer(menu)`. Refresh it when online and bump `version`.
 - Load taxes and rules the same way (`Taxes.layer`, `Rules.layer`) from a synced copy.
-- Price with `PricingClient` and static layers. With no Effect runtime at all, `Engine.compute` from [`pricing-kit/advanced`](12-advanced.md) prices lines that carry their own prices, so resolve the items yourself first. <!-- verify after merge: a catalog resolver for `Engine.compute` is being added to `pricing-kit/advanced` -->
+- Price with `PricingClient` and static layers. With no Effect runtime at all, run `resolveCatalog(input, items, options)` then `Engine.compute(..., { catalog })` from [`pricing-kit/advanced`](12-advanced.md#-a-catalog-without-effect).
 - Keep the `Priced` result with the sale and reconcile with the server by its `hash`.
 
 See the `pricing-kit-integration` skill for a worked layout.

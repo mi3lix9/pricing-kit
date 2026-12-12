@@ -1,69 +1,78 @@
 # 🧾 fatoora-kit integration
 
-<!-- verify after merge: this page documents pricing-kit/fatoora as specified; another change is building it. Check every name, option and error against src/Fatoora/ once it lands. -->
-
 > [!NOTE]
 > **Unofficial.** pricing-kit and [fatoora-kit](https://github.com/mi3lix9/fatoora-kit) are community projects. Neither is affiliated with, or endorsed by, ZATCA.
 
-`pricing-kit/fatoora` turns a priced order, or a refund, into **fatoora-kit invoice input**. pricing-kit decides the money; fatoora-kit signs, validates and submits it. The adapter does no arithmetic of its own: it maps amounts across and checks that fatoora-kit computes the same totals.
+`pricing-kit/fatoora` turns a priced order, or a refund, into **the input of fatoora-kit's `Invoice.simplified` / `Invoice.standard`**. pricing-kit decides the money; fatoora-kit signs, validates and submits it. The adapter does no pricing of its own: it maps amounts across, recomputes the invoice totals the way fatoora-kit does, and fails instead of returning an invoice whose totals differ from the order's.
+
+There is **no runtime dependency** on fatoora-kit (it is not on npm; nothing here imports it). The result is a plain object of decimal strings, typed as `Fatoora.Input`.
 
 ```ts
 import { Effect } from "effect"
 import { Currency, Order, Preset } from "pricing-kit"
 import { Fatoora } from "pricing-kit/fatoora"
-import { Invoice } from "fatoora-kit"
 
-const program = Effect.gen(function* () {
+export const program = Effect.gen(function* () {
   const priced = yield* Order.price({
     currency: Currency.SAR,
     lines: [{ id: "l1", name: "Latte", quantity: 2, unitPrice: 1400n }]
   })
-  const input = yield* Fatoora.simplified(priced, { number: "INV-1001" })
-  return yield* Invoice.simplified(input)
-})
-
-program.pipe(Effect.provide(Preset.Ksa))
+  // pass `input` to fatoora-kit's Invoice.simplified(input) as is
+  const input = yield* Fatoora.simplified(priced, { number: "INV-1001", payment: { means: "card" } })
+  return { input, totals: Fatoora.totals(input) }
+}).pipe(Effect.provide(Preset.Ksa))
 ```
 
-fatoora-kit is a peer dependency of this entry only. Nothing else in pricing-kit imports it.
+With `Preset.Ksa` (prices include 15% VAT) the line is `quantity: "2"`, `unitPrice: "12.175"` (the net each, to 6 decimals), and `Fatoora.totals(input)` is `lineExtension` 24.35, `vat` 3.65, `taxInclusive` 28.00, `payable` 28.00: the order's own totals.
 
 ## 📥 The three adapters
 
-| Function | Returns input for | Needs |
+| Function | Returns input for | Options |
 |---|---|---|
-| `Fatoora.simplified(priced, { number, ... })` | `Invoice.simplified` (B2C, reported) | `number` |
-| `Fatoora.standard(priced, { number, buyer, ... })` | `Invoice.standard` (B2B, cleared) | `number`, `buyer` |
-| `Fatoora.creditNote(refund, { original, number, reason })` | A credit note: `Invoice.simplified` or `Invoice.standard` with `type: "credit-note"` | `original`, `number`, `reason` |
+| `Fatoora.simplified(priced, options)` | `Invoice.simplified` (B2C, reported) | `number` |
+| `Fatoora.standard(priced, { buyer, ... })` | `Invoice.standard` (B2B, cleared) | `number`, `buyer` |
+| `Fatoora.creditNote(refund, { priced, original, number, reason, ... })` | A credit note: `type: "credit-note"` | `priced`, `original`, `number`, `reason` |
 
-Each returns an `Effect` that fails `TotalsMismatch` or `InvalidInput`. Extra options mirror the fatoora-kit input (`issueDate`, `supplyDate`, `payment`, `notes`, ...): they pass through unchanged.
+Each returns an `Effect<Fatoora.Input, FatooraError>`. The other options are the invoice's own fields and pass through unchanged:
+
+| Option | |
+|---|---|
+| `uuid`, `issueDate`, `issueTime` | Identity and time of the invoice |
+| `buyer`, `supplyDate`, `supplyPeriod`, `payment`, `notes`, `orderReference`, `contractReference`, `flags` | Document fields |
+| `rate` | SAR per 1 unit of the order's currency. **Required** when the order is not in SAR |
+| `reasonCodes` | UNCL reason codes: `allowance` (default `"95"`, discount), `charge` (default `"ZZZ"`, mutually defined), and `byId` to set one per rule id |
 
 ### What maps to what
 
-| pricing-kit | fatoora-kit |
+| pricing-kit | Invoice |
 |---|---|
-| `priced.lines[]` (`invoiceNet`, quantity, tax) | `lines[]`: net amounts, the VAT category, the line allowance and charge |
-| `priced.documentDiscounts` | `allowances[]`, per tax class |
-| `priced.documentCharges` | `charges[]`, per tax class |
-| `Tax` (`S`, `Z`, `E`, `O` and `code`) | `Vat.standard`, `Vat.zero(code)`, `Vat.exempt(code)`, `Vat.outOfScope(code)` |
-| `totals.prepaid` | `paid` |
-| `totals.payableRounding` | `rounding` |
-| `Unit.code` (UN/ECE Rec 20) | `unitCode` |
-| `Currency` | `currency` |
+| A line | A line: quantity × net price (`merchandiseNet`), its item discounts as the line allowance, its item charges as the line charge |
+| Order discounts (`documentDiscounts`) | Document allowances, each with its tax class |
+| Order charges (`documentCharges`) | Document charges, each with its tax class |
+| `Tax` | The line's VAT category and rate; `Z`, `E` and `O` carry a VATEX code and its reason text |
+| `totals.prepaid` | `paid` (BT-113) |
+| `totals.payableRounding` | `rounding` (BT-114) |
+| `Unit.code` | `unitCode` |
+| `Currency` | `currency` (absent for SAR) |
+| Tip and cash rounding | **Not on the invoice**: they are payment, not supply |
 
-Order discounts stay **document allowances** on both sides: lines keep their invoice amounts, and the allowance is a separate document-level figure. This is why pricing-kit models them that way.
+Order discounts stay document allowances on both sides: lines keep their amounts, and the allowance is a separate document-level figure.
+
+### Tax categories
+
+| Category | Needs |
+|---|---|
+| `S` | Nothing. The rate is the tax's rate |
+| `Z`, `E` | A VATEX code of that category on the tax: `Tax.zero("VATEX-SA-35")`, `Tax.exempt("VATEX-SA-29")`. Without one, or with another category's code, the adapter fails `ExemptionCodeInvalid` |
+| `O` | Nothing: it defaults to `VATEX-SA-OOS`. Category `O` carries no VAT in the totals |
 
 ## ✅ Totals reconciliation
 
-The adapter builds the fatoora-kit invoice and compares its totals with `priced.totals`:
+`Fatoora.totals(input)` computes what fatoora-kit computes from an input (XML standard §9, §10): a line is quantity × price rounded to 2 decimals, minus its allowance, plus its charge; VAT is rounded half-up **once per category and rate** over lines, charges and allowances. It returns nine decimal strings: `lineExtension`, `allowances`, `charges`, `taxExclusive`, `vat`, `taxInclusive`, `prepaid`, `rounding`, `payable`.
 
-| Compared | |
-|---|---|
-| `taxExclusive` | pricing-kit's tax-exclusive total vs fatoora-kit's |
-| `vat` | The document VAT, from buckets |
-| `taxInclusive` | |
-| `payable` | After prepaid and rounding |
+The adapter compares each with the order's. The tip and cash rounding are taken out of the order's `payable` first, because they are not on the invoice.
 
-On any difference it fails `TotalsMismatch`, carrying both sets of totals, and **nothing is signed**. A mismatch means a policy difference (a rounding mode, a tax rate) or a line the adapter cannot express, never a figure to patch.
+On any difference it fails `TotalsMismatch { mismatches: [{ field, expected, computed }] }`, with `expected` the order's amount and `computed` the invoice's, and **nothing is issued**. A mismatch means a policy difference (a rounding mode, a tax rate) or a line the adapter cannot express, never a figure to patch.
 
 ```ts
 import { Effect } from "effect"
@@ -73,14 +82,22 @@ import type { Order } from "pricing-kit"
 declare const priced: Order.Priced
 
 export const safe = Fatoora.simplified(priced, { number: "INV-1002" }).pipe(
-  Effect.catchTag("TotalsMismatch", (e) => Effect.fail(`pricing-kit and fatoora-kit disagree: ${JSON.stringify(e)}`))
+  Effect.catchTag("TotalsMismatch", (e) =>
+    Effect.fail(`do not issue: ${e.mismatches.map((m) => `${m.field} ${m.computed} vs ${m.expected}`).join(", ")}`))
 )
 ```
 
 | Error | When |
 |---|---|
-| `TotalsMismatch` | fatoora-kit computes different totals from the input the adapter built |
-| `InvalidInput` | A required option is missing (`buyer` on a standard invoice, `reason` on a credit note), or the order cannot be expressed as an invoice |
+| `TotalsMismatch` | The invoice's totals differ from the order's |
+| `ExemptionCodeInvalid` | A `Z`, `E` or `O` tax has no valid VATEX code for its category. Carries `path`, `category`, `code?` |
+| `NotExpressible` | The order cannot be an invoice: a currency without 2 decimals, a non-SAR order without `rate`, no lines, a refund of another order, a fees-only refund, a line refunding more charge than goods |
+
+`FatooraError` is the union of the three. A foreign-currency order:
+
+```ts
+Fatoora.simplified(priced, { number: "INV-1003", rate: "3.75" }) // 3.75 SAR per 1 USD: currency { code: "USD", rate: "3.75" }
+```
 
 ## ↩️ Credit notes from refunds
 
@@ -94,6 +111,7 @@ declare const priced: Order.Priced
 export const note = Effect.gen(function* () {
   const refund = yield* Order.refund(priced, { lines: [{ id: "l1", quantity: 1 }] })
   return yield* Fatoora.creditNote(refund, {
+    priced,
     original: { number: "INV-1001", issueDate: "2026-12-09" },
     number: "CN-0001",
     reason: "Goods returned by customer"
@@ -101,7 +119,13 @@ export const note = Effect.gen(function* () {
 })
 ```
 
-`original` references the invoice being corrected, `reason` is required by ZATCA for credit notes. The refund carries the net, VAT and discount amounts it reversed, so the credit note matches the original invoice's allocations. For several partial refunds, pass each `Refund` to its own credit note: the cumulative rules of [`Order.refund`](08-refunds-and-splits.md) keep the VAT reversals within the original.
+| Option | |
+|---|---|
+| `priced` | The order the refund is from. It carries the names, units and tax classes a refund does not. Another order's refund fails `NotExpressible` |
+| `original` | The invoice being corrected: `{ number, uuid?, issueDate?, issueTime? }`. It is a reference, not the invoice |
+| `reason` | Required by ZATCA for a credit note (BR-KSA-17) |
+
+Each line is the refunded quantity with its goods value, and the discount share it gets back is the line allowance. Refunded fees become document charges. The credit note carries the VAT of an independent credit note for its net: `refund.standaloneVat`, rounded **once per category and rate**, as an invoice would be ([Refunds and splits](08-refunds-and-splits.md)). For several partial refunds, pass each `Refund` to its own credit note.
 
 ## 🧭 The whole flow
 
@@ -109,8 +133,8 @@ export const note = Effect.gen(function* () {
 flowchart LR
   A["Order.price"] --> B["Fatoora.simplified / standard"]
   B --> C{"TotalsMismatch?"}
-  C -- no --> D["Invoice.simplified / standard"]
-  D --> E["egs.sign → egs.submit"]
+  C -- no --> D["fatoora-kit Invoice.simplified / standard"]
+  D --> E["sign → submit"]
   A --> F["Order.refund"] --> G["Fatoora.creditNote"] --> D
 ```
 
