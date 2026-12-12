@@ -25,6 +25,16 @@ describe("pricing-kit/promise", () => {
     expect(typeof viaClient.totals.payable).toBe("bigint")
   })
 
+  it("refunds and splits like the Effect API", async () => {
+    await using pricing = PricingClient.make({ layer: Preset.Ksa })
+    const priced = await pricing.price(input)
+    const refund = await pricing.refund(priced, { lines: [{ id: "l1", quantity: 1 }] })
+    const viaEffect = await Effect.runPromise(Order.refund(priced, { lines: [{ id: "l1", quantity: 1 }] }))
+    expect(refund).toEqual(viaEffect)
+    const parts = await pricing.split(priced, { ways: 3 }, { signal: new AbortController().signal })
+    expect(parts.shares.reduce((s, p) => s + p.amount, 0n)).toBe(priced.totals.payable)
+  })
+
   it("builds the runtime lazily and only once", async () => {
     const { state, layer } = counted()
     const pricing = PricingClient.make({ layer })

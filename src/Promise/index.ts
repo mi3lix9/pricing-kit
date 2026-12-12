@@ -11,9 +11,12 @@ import { Cause, type Effect, Layer, ManagedRuntime } from "effect"
 import * as Order from "../Order/index.js"
 
 /** Every Effect operation the client exposes. Adding one here adds its Promise twin. */
+/** Each operation with its argument count; the twin takes `CallOptions` after them. */
 const operations = {
-  price: Order.price
-}
+  price: [Order.price, 1],
+  refund: [Order.refund, 2],
+  split: [Order.split, 2]
+} as const
 
 type Operations = typeof operations
 
@@ -24,15 +27,15 @@ export interface CallOptions {
 }
 
 /** The Promise twin of an Effect operation: same input and output, plus `CallOptions`. */
-export type Twin<F> = F extends (input: infer I) => Effect.Effect<infer A, any, any>
-  ? (input: I, options?: CallOptions) => Promise<A>
+export type Twin<F> = F extends (...args: infer P) => Effect.Effect<infer A, any, any>
+  ? (...args: [...P, options?: CallOptions]) => Promise<A>
   : never
 
 /** Services the operations need from the layer (none today: policy services have defaults). */
-export type Services = Effect.Services<ReturnType<Operations[keyof Operations]>>
+export type Services = Effect.Services<ReturnType<Operations[keyof Operations][0]>>
 
 export type PricingClient =
-  & { readonly [K in keyof Operations]: Twin<Operations[K]> }
+  & { readonly [K in keyof Operations]: Twin<Operations[K][0]> }
   & AsyncDisposable
   & {
     /** Release the runtime and the layer's resources. Idempotent. */
@@ -47,10 +50,13 @@ export interface Options {
 const make = (options: Options): PricingClient => {
   const runtime = ManagedRuntime.make(options.layer)
 
-  const twin = <I, A>(operation: (input: I) => Effect.Effect<A, any, Services>) =>
-  async (input: I, { signal }: CallOptions = {}): Promise<A> => {
+  const twin = <P extends ReadonlyArray<unknown>, A>(
+    [operation, arity]: readonly [(...args: P) => Effect.Effect<A, any, Services>, number]
+  ) =>
+  async (...all: [...P, options?: CallOptions]): Promise<A> => {
+    const { signal } = (all[arity] ?? {}) as CallOptions
     signal?.throwIfAborted() // a synchronous pricing run would finish before the fiber saw the abort
-    const exit = await runtime.runPromiseExit(operation(input), { signal })
+    const exit = await runtime.runPromiseExit(operation(...(all.slice(0, arity) as unknown as P)), { signal })
     if (exit._tag === "Success") return exit.value
     if (signal?.aborted && Cause.hasInterruptsOnly(exit.cause)) throw signal.reason
     const failure = Cause.findErrorOption(exit.cause)
@@ -61,7 +67,9 @@ const make = (options: Options): PricingClient => {
   const dispose = () => (disposed ??= runtime.dispose())
 
   return {
-    price: twin(operations.price),
+    price: twin(operations.price) as PricingClient["price"],
+    refund: twin(operations.refund) as PricingClient["refund"],
+    split: twin(operations.split) as PricingClient["split"],
     dispose,
     [Symbol.asyncDispose]: dispose
   }
