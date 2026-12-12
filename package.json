@@ -15,6 +15,10 @@
       "types": "./dist/advanced.d.ts",
       "default": "./dist/advanced.js"
     },
+    "./fatoora": {
+      "types": "./dist/fatoora.d.ts",
+      "default": "./dist/fatoora.js"
+    },
     "./promise": {
       "types": "./dist/promise.d.ts",
       "default": "./dist/promise.js"
