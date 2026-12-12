@@ -16,6 +16,7 @@ import { Input } from "./Model.js"
 
 export * from "./Model.js"
 export * from "./Refund.js"
+export * from "./Split.js"
 
 const format = SchemaIssue.makeFormatterStandardSchemaV1()
 
