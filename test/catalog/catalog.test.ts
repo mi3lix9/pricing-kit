@@ -115,6 +115,26 @@ describe("modifiers", () => {
       const p = yield* price(order([dbl({ modifiers: [{ option: "cheese" }] })]))
       expect(p.lines.map((l) => l.id)).toEqual(["l1"])
     }))
+  it.effect("a free modifier is recorded on its parent line and changes no money", () =>
+    Effect.gen(function*() {
+      const plain = yield* price(order([dbl()]))
+      const p = yield* price(order([dbl({ modifiers: [{ option: "cheese" }] })]))
+      expect(p.line("l1").modifiers).toEqual([{ id: "cheese", name: "Cheese", quantity: 1, free: 1, charged: 0 }])
+      expect(p.totals).toEqual(plain.totals)
+      expect(p.lines.length).toBe(1)
+    }))
+  it.effect("modifiers record charged and free quantities (totals over the parent quantity) and their line", () =>
+    Effect.gen(function*() {
+      const p = yield* price(order([dbl({ quantity: 2, modifiers: [{ option: "cheese", quantity: 3 }] })]))
+      // 3 per burger, 1 free: 6 selected, 2 free, 4 charged on line l1/cheese
+      expect(p.line("l1").modifiers).toEqual([{ id: "cheese", name: "Cheese", quantity: 6, free: 2, charged: 4, line: "l1/cheese" }])
+      const q = yield* price(order([dbl({ modifiers: [{ option: "bacon" }, { option: "cheese" }] })]))
+      expect(q.line("l1").modifiers).toEqual([
+        { id: "bacon", name: "Bacon", quantity: 1, free: 1, charged: 0 },
+        { id: "cheese", name: "Cheese", quantity: 1, free: 0, charged: 1, line: "l1/cheese" }
+      ])
+      expect(p.line("l1/cheese").modifiers).toBeUndefined()
+    }))
   it.effect("a modifier keeps its own tax class, otherwise inherits the parent's", () =>
     Effect.gen(function*() {
       const p = yield* price(order([dbl({ modifiers: [{ option: "cheese", quantity: 2 }, { option: "bacon", quantity: 1 }] })]))
@@ -341,7 +361,7 @@ describe("results", () => {
         { id: "l1/cheese", name: "Cheese", quantity: 4, unitPrice: 200n },
         { id: "l1/bacon", name: "Bacon", quantity: 2, unitPrice: 300n, tax: Tax.zero() }
       ])).pipe(Effect.provide(Base))
-      const strip = (p: Order.Priced) => p.lines.map(({ item: _i, relatedTo: _r, ...l }) => l)
+      const strip = (p: Order.Priced) => p.lines.map(({ item: _i, relatedTo: _r, modifiers: _m, ...l }) => l)
       expect(strip(viaCatalog)).toEqual(strip(adHoc))
       expect(viaCatalog.totals).toEqual(adHoc.totals)
       expect(viaCatalog.taxes).toEqual(adHoc.taxes)

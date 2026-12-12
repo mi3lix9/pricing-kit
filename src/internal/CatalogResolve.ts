@@ -7,7 +7,9 @@
  * own tax class. A parent line's own discounts and charges do not cover its modifiers (a fixed amount
  * would otherwise apply twice); modifier lines inherit the parent's categories and tags, so rules and
  * order discounts that match them cover the modifiers too. Modifier lines are appended after all input
- * lines, which keeps every issue path the engine reports pointing at the line the caller wrote.
+ * lines, which keeps every issue path the engine reports pointing at the line the caller wrote. A modifier
+ * covered by `included` gets no line; every selected modifier, free or charged, is listed in the parent's
+ * `modifiers` (charged and free quantities), which never changes a money field.
  */
 import * as Result from "effect/Result"
 import type { Item } from "../Catalog.js"
@@ -17,7 +19,7 @@ import type { Input, Line, PricedLine } from "../Order/Model.js"
 import type { Options } from "../Pricing.js"
 import * as Unit from "../Unit.js"
 
-type Extras = Partial<Pick<PricedLine, "relatedTo" | "item" | "override">>
+type Extras = Partial<Pick<PricedLine, "relatedTo" | "item" | "override" | "modifiers">>
 
 /** What the engine freezes on the result. */
 export interface CatalogFacts {
@@ -162,7 +164,8 @@ export const resolveCatalog = (
 
     // Lists with a minimum are checked even when the line selects nothing.
     if ((modifiers?.length ?? 0) > 0 || (item?.modifierLists?.length ?? 0) > 0) {
-      expandModifiers(l, line, item, modifiers ?? [], p, issues, tail, extras)
+      const sold = expandModifiers(l, line, item, modifiers ?? [], p, issues, tail, extras)
+      if (sold.length > 0) extra = { ...extra, modifiers: sold }
     }
     if (Object.keys(extra).length > 0) extras[l.id] = extra
     out.push(line)
@@ -178,7 +181,7 @@ export const resolveCatalog = (
 const expandModifiers = (
   parent: Line, line: Line, item: Item | undefined, modifiers: NonNullable<Line["modifiers"]>,
   p: Path, issues: Array<Issue>, tail: Array<Line>, extras: Record<string, Extras>
-): void => {
+): NonNullable<Extras["modifiers"]> => {
   const lists = item?.modifierLists ?? []
   const free = new Map(lists.map((l) => [l.id, l.included ?? 0]))
   const picked = new Map(lists.map((l) => [l.id, 0]))
@@ -221,15 +224,17 @@ const expandModifiers = (
       issues.push(issue("modifier.count", [...p, "modifiers"], `${l.name}: ${n} selected, allowed ${l.min ?? 0} to ${l.max ?? "any"} per unit`, "Select a quantity within the list's min and max"))
     }
   }
-  if (issues.length > before || !Number.isSafeInteger(parent.quantity) || parent.quantity <= 0) return
+  if (issues.length > before || !Number.isSafeInteger(parent.quantity) || parent.quantity <= 0) return []
+  const sold: Array<NonNullable<Extras["modifiers"]>[number]> = []
   for (const [id, e] of entries) {
     // `included` is per parent unit: a list's free quantity is used up in selection order.
     const left = e.list === undefined ? e.included : free.get(e.list)!
     const used = Math.min(e.q, left)
     if (e.list !== undefined) free.set(e.list, left - used)
     const charged = (e.q - used) * parent.quantity
-    if (charged <= 0) continue
     const lineId = `${parent.id}/${id}`
+    sold.push({ id, name: e.name, quantity: e.q * parent.quantity, free: used * parent.quantity, charged, ...(charged > 0 ? { line: lineId } : {}) })
+    if (charged <= 0) continue
     const tax = e.tax ?? line.tax
     const categories = line.item?.categories
     tail.push({
@@ -242,4 +247,5 @@ const expandModifiers = (
     })
     extras[lineId] = { relatedTo: parent.id }
   }
+  return sold
 }

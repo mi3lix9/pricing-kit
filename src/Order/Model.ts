@@ -145,6 +145,19 @@ export const PricedLine = Schema.Struct({
   attributedGross: Minor,
   /** The line a modifier belongs to. */
   relatedTo: Schema.optionalKey(Schema.String),
+  /**
+   * The modifiers sold with this line, charged or free, for receipts and kitchen tickets. Quantities are
+   * totals over the line's quantity: `free` was covered by `included`, `charged` is priced on `line`.
+   */
+  modifiers: Schema.optionalKey(Schema.Array(Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    quantity: Schema.Number,
+    free: Schema.Number,
+    charged: Schema.Number,
+    /** The line the charged quantity became; absent when all of it was free. */
+    line: Schema.optionalKey(Schema.String)
+  }))),
   /** The catalog facts this line was priced from; refunds and splits reuse them, never the catalog. */
   item: Schema.optionalKey(Schema.Struct({
     id: Schema.String,
