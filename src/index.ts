@@ -28,6 +28,7 @@
  */
 export * as Catalog from "./Catalog.js"
 export * as Charge from "./Charge.js"
+export * as Costing from "./Costing.js"
 export * as Currencies from "./Currencies.js"
 export * as Currency from "./Currency.js"
 export * as Discount from "./Discount.js"

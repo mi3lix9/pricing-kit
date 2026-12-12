@@ -45,6 +45,7 @@ program.pipe(Effect.provide(Preset.Ksa))
 | [Testing](10-testing.md) | `PricingTest`, frozen clocks, golden tests of your own |
 | [Runtimes](14-runtimes.md) | Node, Bun, Workers, React Native, browsers |
 | [fatoora-kit integration](15-fatoora.md) | From a priced order to a ZATCA invoice |
+| [Costing](16-costing.md) | Recipe cost and studio shelf prices in exact rationals |
 
 ## 📚 Reference
 

@@ -14,6 +14,8 @@ pricing-kit is plain JavaScript on Effect. It has no native modules, no `fetch`,
 
 Checked by `bun run smoke` (the built package imported by name on Node), `bun run smoke:workerd` (real workerd through Miniflare, without `nodejs_compat`) and `bun run smoke:hermes` (Metro with Expo's Babel preset, then the Hermes CLI). Each prices an order with the Effect API, the Promise client and the pure engine. Bun and browsers run the same JavaScript; they are not in the smoke suite.
 
+Monorepos can consume the TypeScript source instead of `dist`: every export has a `source` condition (and `bun`, which Bun picks up by itself) pointing at `src/*.ts`.
+
 ### ☁️ Cloudflare Workers
 
 No flags needed. Create the `PricingClient` once at module scope and reuse it across requests; the runtime builds on the first call.

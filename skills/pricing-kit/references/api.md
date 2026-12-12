@@ -53,6 +53,18 @@ Source of truth: `node_modules/pricing-kit/src/` (types and TSDoc). Effect funct
 | `Currency.SAR`, `USD`, ... (ISO 4217), `Currency.make({ code, exponent })`, `Currency.fromCode(code)` | Currencies |
 | `Money.make(amount, currency)`, `Money.parse(text, currency)`, `Money.toDecimal(amount, currency)`, `Money.format(amount, currency, locale?)` | Decimal bridge |
 
+## `Costing`
+
+| Name | Use |
+|---|---|
+| `Costing.calculateRecipe(input)` | `RecipeResult`: ingredient costs, labour, `costPerPiece`, online fee, `suggestedPrice`, profit, margin, `issues`. Money fields are `Rational \| null` (major units) |
+| `Costing.calculateStudio(input, policy)` | `StudioResult`: `costPlus`, `floorPreVat`, `basis`, `vat`, `suggestedShelf`, `chosen`, `issues` |
+| `Costing.studioPolicyFor(currency, vatRate)`, `Costing.ingredientCost(i)`, `Costing.profitOutcome(q)` | Policy (`null` if unknown), one ingredient, loss / breakEven / profit |
+| `Costing.toNumber(q)`, `Costing.toMinor(q, currency, mode)` | Display number; `bigint` minor units with a named rounding mode |
+| `Costing.ONLINE_FEE_RATE`, `ONLINE_FEE_FIXED`, `MAX_MARGIN_PERCENT`, `STUDIO_WASTE_RATE` | Constants |
+
+Inputs are decimal `number` or string; invalid ones are named in `issues`, never thrown.
+
 ## Promise (`pricing-kit/promise`)
 
 `PricingClient.make({ layer })` returns `{ price, check, refund, split, dispose }` (and `Symbol.asyncDispose`). Each takes `{ signal }` last. One lazy `ManagedRuntime` per client.
