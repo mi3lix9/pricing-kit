@@ -25,7 +25,9 @@ export const Options = Schema.Struct({
   timeZone: Schema.String,
   /** Whether a line's `unitPrice` includes tax when the line does not say. */
   pricesIncludeTax: Schema.Boolean,
-  rounding: Rounding
+  rounding: Rounding,
+  /** Channels where a line may carry `priceOverride`; absent = none. `requireReason` demands a reason. */
+  priceOverrides: Schema.optionalKey(Schema.Struct({ channels: Schema.Array(Schema.String), requireReason: Schema.Boolean }))
 })
 export interface Options extends Schema.Schema.Type<typeof Options> {}
 
@@ -40,6 +42,7 @@ export type Patch = {
   readonly timeZone?: string
   readonly pricesIncludeTax?: boolean
   readonly rounding?: Partial<Options["rounding"]>
+  readonly priceOverrides?: NonNullable<Options["priceOverrides"]>
 }
 
 /** One deep merge, validated: patching `rounding.tax` keeps `rounding.price`. */
@@ -48,6 +51,7 @@ export const merge = (base: Options, patch: Patch): Options =>
     ...base,
     ...(patch.timeZone === undefined ? {} : { timeZone: patch.timeZone }),
     ...(patch.pricesIncludeTax === undefined ? {} : { pricesIncludeTax: patch.pricesIncludeTax }),
+    ...(patch.priceOverrides === undefined ? {} : { priceOverrides: patch.priceOverrides }),
     rounding: { ...base.rounding, ...patch.rounding }
   })
 

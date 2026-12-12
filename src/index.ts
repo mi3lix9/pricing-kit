@@ -26,6 +26,7 @@
  * name. The pure engine (`Engine.compute`) and the allocation helpers are in
  * `pricing-kit/advanced`.
  */
+export * as Catalog from "./Catalog.js"
 export * as Charge from "./Charge.js"
 export * as Currencies from "./Currencies.js"
 export * as Currency from "./Currency.js"
@@ -38,6 +39,6 @@ export * as Quantity from "./Quantity.js"
 export * as Tax from "./Tax.js"
 export * as Taxes from "./Taxes.js"
 export * as Unit from "./Unit.js"
-export { InvalidInput, isPricingError, Issue, PricingError, TaxesNotConfigured, UnitMismatch } from "./Errors.js"
+export { CatalogUnavailable, InvalidInput, isPricingError, Issue, PricingError, TaxesNotConfigured, UnitMismatch } from "./Errors.js"
 
 export const version = "0.0.0"

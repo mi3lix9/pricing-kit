@@ -58,6 +58,25 @@ export class UnitMismatch extends Schema.TaggedError<UnitMismatch>()("UnitMismat
   }
 }
 
-export const PricingError = Schema.Union([InvalidInput, TaxesNotConfigured, UnitMismatch])
+/** The catalog lookup failed (`failed`) or returned rows that do not decode (`invalid`). Never a zero price. */
+export class CatalogUnavailable extends Schema.TaggedError<CatalogUnavailable>()("CatalogUnavailable", {
+  reason: Schema.Literals(["failed", "invalid"]),
+  /** The id of the row that did not decode. */
+  id: Schema.optionalKey(Schema.String),
+  cause: Schema.optionalKey(Schema.Defect())
+}) {
+  override get message() {
+    return this.reason === "invalid"
+      ? `Catalog row ${this.id === undefined ? "" : JSON.stringify(this.id) + " "}does not decode as Catalog.Item`
+      : "The catalog lookup failed"
+  }
+  get fix() {
+    return this.reason === "invalid"
+      ? "Map your rows to Catalog.Item: money is bigint minor units, ids and names are strings"
+      : "Check the catalog source (database, network) and retry; the order was not priced"
+  }
+}
+
+export const PricingError = Schema.Union([InvalidInput, TaxesNotConfigured, UnitMismatch, CatalogUnavailable])
 export type PricingError = typeof PricingError.Type
 export const isPricingError = Schema.is(PricingError)

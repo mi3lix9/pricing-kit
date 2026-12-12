@@ -21,8 +21,11 @@ export const Line = Schema.Struct({
   quantity: Schema.Number,
   /** Defaults to `Unit.piece`. */
   unit: Schema.optionalKey(Unit),
-  /** Price of one whole `unit` (or of `per`), in minor units. */
-  unitPrice: Minor,
+  /**
+   * Price of one whole `unit` (or of `per`), in minor units. Required on an ad hoc line and on an
+   * `openPrice` item; a catalog item with a price is locked (`price.locked`).
+   */
+  unitPrice: Schema.optionalKey(Minor),
   /** Price base: `{ quantity: 100, unit: Unit.g }` prices per 100 g. Lets a price be below one minor unit. */
   per: Schema.optionalKey(Schema.Struct({ quantity: Schema.Number, unit: Schema.optionalKey(Unit) })),
   /** Defaults to the standard-rated entry of `Taxes`. */
@@ -40,7 +43,28 @@ export const Line = Schema.Struct({
   /** An item sold with another (a service attached to goods); carried for the invoice, not priced. */
   relatedTo: Schema.optionalKey(Schema.String),
   discounts: Schema.optionalKey(Schema.Array(Discount)),
-  charges: Schema.optionalKey(Schema.Array(Charge))
+  charges: Schema.optionalKey(Schema.Array(Charge)),
+  /**
+   * Extras sold with the line. Quantity and `included` are per one parent unit; each charged modifier
+   * becomes its own line `<lineId>/<option>` (or `<lineId>/<id>` when ad hoc) with its own tax class.
+   */
+  modifiers: Schema.optionalKey(Schema.Array(Schema.Union([
+    Schema.Struct({ option: Schema.String, quantity: Schema.optionalKey(Schema.Number) }),
+    Schema.Struct({
+      id: Schema.optionalKey(Schema.String),
+      name: Schema.String,
+      quantity: Schema.optionalKey(Schema.Number),
+      unitPrice: Minor,
+      included: Schema.optionalKey(Schema.Number),
+      tax: Schema.optionalKey(Tax)
+    })
+  ]))),
+  /** An audited price replacement, allowed only on `Pricing.Options.priceOverrides.channels`. */
+  priceOverride: Schema.optionalKey(Schema.Struct({
+    unitPrice: Minor,
+    reason: Schema.optionalKey(Schema.String),
+    by: Schema.optionalKey(Schema.String)
+  }))
 })
 export type Line = typeof Line.Type
 
@@ -100,7 +124,28 @@ export const PricedLine = Schema.Struct({
   lineVat: Minor,
   /** This line's share of the bucket VAT (largest remainder): what the customer's receipt shows. */
   attributedVat: Minor,
-  attributedGross: Minor
+  attributedGross: Minor,
+  /** The line a modifier belongs to. */
+  relatedTo: Schema.optionalKey(Schema.String),
+  /** The catalog facts this line was priced from; refunds and splits reuse them, never the catalog. */
+  item: Schema.optionalKey(Schema.Struct({
+    id: Schema.String,
+    variant: Schema.String,
+    name: Schema.String,
+    price: Minor,
+    per: Schema.optionalKey(Schema.Struct({ quantity: Schema.Number, unit: Unit })),
+    unit: Unit,
+    categories: Schema.Array(Schema.String),
+    tax: Schema.optionalKey(Tax),
+    version: Schema.String
+  })),
+  /** The price this line replaced, with who changed it and why. */
+  override: Schema.optionalKey(Schema.Struct({
+    from: Schema.optionalKey(Minor),
+    to: Minor,
+    reason: Schema.optionalKey(Schema.String),
+    by: Schema.optionalKey(Schema.String)
+  }))
 })
 export type PricedLine = typeof PricedLine.Type
 
@@ -145,7 +190,11 @@ export const Quote = Schema.Struct({ quotedPayable: Minor, difference: Minor, ca
 
 export const Policy = Schema.Struct({
   options: Options,
-  source: Schema.Struct({ taxes: Schema.Literals(["provided", "none"]) })
+  source: Schema.Struct({
+    taxes: Schema.Literals(["provided", "none"]),
+    /** Present when a catalog was provided: the versions of the items used. */
+    catalog: Schema.optionalKey(Schema.Struct({ provided: Schema.Boolean, versions: Schema.Record(Schema.String, Schema.String) }))
+  })
 })
 
 /** The priced order. `payable` and every other amount are `bigint` minor units of `currency`. */
