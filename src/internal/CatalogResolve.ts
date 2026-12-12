@@ -11,6 +11,7 @@
  */
 import * as Result from "effect/Result"
 import type { Item } from "../Catalog.js"
+import type { Currency } from "../Currency.js"
 import { InvalidInput, issue, type Issue, type Path } from "../Errors.js"
 import type { Input, Line, PricedLine } from "../Order/Model.js"
 import type { Options } from "../Pricing.js"
@@ -51,7 +52,7 @@ const didYouMean = (id: string, known: ReadonlyArray<string>): string => {
 const union = (a: ReadonlyArray<string> | undefined, b: ReadonlyArray<string> | undefined): Array<string> => [...new Set([...(a ?? []), ...(b ?? [])])]
 
 /** The most specific matching price: currency (4) beats channel (2) beats customer group (1). */
-const selectPrice = (v: Item["variants"][number], o: Input): bigint | undefined => {
+const selectPrice = (v: Item["variants"][number], o: Input & { readonly currency: Currency }): bigint | undefined => {
   let best: { amount: bigint; score: number } | undefined
   const candidates = [...(v.price === undefined ? [] : [{ amount: v.price }]), ...(v.prices ?? [])] as ReadonlyArray<NonNullable<typeof v.prices>[number]>
   for (const p of candidates) {
@@ -65,7 +66,7 @@ const selectPrice = (v: Item["variants"][number], o: Input): bigint | undefined 
 }
 
 export const resolveCatalog = (
-  input: Input, items: ReadonlyArray<Item> | undefined, options: Options
+  input: Input & { readonly currency: Currency }, items: ReadonlyArray<Item> | undefined, options: Options
 ): Result.Result<{ readonly input: Input; readonly catalog: CatalogFacts }, InvalidInput> => {
   const byId = new Map((items ?? []).map((i) => [i.id, i]))
   const issues: Array<Issue> = []
@@ -127,7 +128,7 @@ export const resolveCatalog = (
         item: { id: item.id, variant: variant.id, categories: union(l.item.categories, item.categories) },
         tags: union(l.tags, item.tags)
       }
-      if (price !== undefined) {
+      if (typeof price === "bigint") {
         extra = {
           item: {
             id: item.id, variant: variant.id, name, price, unit, categories: item.categories ?? [], version: item.version,
@@ -151,7 +152,7 @@ export const resolveCatalog = (
         extra = {
           ...extra,
           override: {
-            ...(price === undefined ? {} : { from: price }), to: priceOverride.unitPrice,
+            ...(typeof price === "bigint" ? { from: price } : {}), to: priceOverride.unitPrice,
             ...(priceOverride.reason === undefined ? {} : { reason: priceOverride.reason }),
             ...(priceOverride.by === undefined ? {} : { by: priceOverride.by })
           }

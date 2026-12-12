@@ -47,8 +47,9 @@ const unitsOf = (l: ResolvedLine): R.Rational => R.make(BigInt(l.quantity), R.po
 const merchandise = (l: ResolvedLine, mode: R.RoundingMode): bigint => {
   const qtyBase = R.mul(unitsOf(l), R.int(BigInt(l.unit.factor)))
   const perBase = R.int(BigInt(l.per.quantity) * BigInt(l.per.unit.factor))
-  const raw = R.mul(R.int(l.unitPrice), R.div(qtyBase, perBase))
-  return R.round(l.priceIncludesTax ? R.div(raw, grossFactor(l.tax.bps)) : raw, mode)
+  const local = R.mul(R.int(l.unitPrice), R.div(qtyBase, perBase))
+  const raw = l.fx ? R.mul(local, R.make(l.fx.num, l.fx.den)) : local
+  return R.round(l.priceIncludesTax ? R.div(raw, grossFactor(l.tax.bps)) : raw, l.fx?.rounding ?? mode)
 }
 
 /** Net of a fixed amount: multiplied by the units first, converted from gross second, rounded once. */

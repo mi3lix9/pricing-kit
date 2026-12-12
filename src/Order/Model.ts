@@ -7,7 +7,8 @@ import { Schema } from "effect"
 import { Charge } from "../Charge.js"
 import { Currency } from "../Currency.js"
 import { Discount } from "../Discount.js"
-import { Options } from "../Pricing.js"
+import { Money } from "../Money.js"
+import { Options, RoundingMode } from "../Pricing.js"
 import { Ref } from "../RuleRef.js"
 import { Tax } from "../Tax.js"
 import { Unit } from "../Unit.js"
@@ -24,9 +25,11 @@ export const Line = Schema.Struct({
   unit: Schema.optionalKey(Unit),
   /**
    * Price of one whole `unit` (or of `per`), in minor units. Required on an ad hoc line and on an
-   * `openPrice` item; a catalog item with a price is locked (`price.locked`).
+   * `openPrice` item; a catalog item with a price is locked (`price.locked`). A plain amount is in the
+   * order currency; `Money.make(1000n, Currency.USD)` is converted with `FxRates`; `{ SAR: 2800n, AED: 2700n }`
+   * lists fixed prices per currency (the order currency's own wins, else the first one with a rate is converted).
    */
-  unitPrice: Schema.optionalKey(Minor),
+  unitPrice: Schema.optionalKey(Schema.Union([Minor, Money, Schema.Record(Schema.String, Minor)])),
   /** Price base: `{ quantity: 100, unit: Unit.g }` prices per 100 g. Lets a price be below one minor unit. */
   per: Schema.optionalKey(Schema.Struct({ quantity: Schema.Number, unit: Schema.optionalKey(Unit) })),
   /** Defaults to the standard-rated entry of `Taxes`. */
@@ -73,8 +76,13 @@ export const Line = Schema.Struct({
 })
 export type Line = typeof Line.Type
 
+/** A currency value, or its ISO 4217 / registered `Currencies` code (`"SAR"`) in JSON. */
+const CurrencyInput = Schema.Union([Currency, Schema.String])
+
 export const Input = Schema.Struct({
-  currency: Currency,
+  currency: CurrencyInput,
+  /** Currencies that also get their own rounded totals (ZATCA BT-111), converted with `FxRates`. */
+  reportCurrencies: Schema.optionalKey(Schema.Array(CurrencyInput)),
   merchant: Schema.optionalKey(Schema.String),
   /** Sales channel (`"pos"`, `"delivery"`, `"online"`): rule conditions and catalog price selection. */
   channel: Schema.optionalKey(Schema.String),
@@ -162,6 +170,32 @@ export const DocumentDiscount = Schema.Struct({ id: Schema.String, tax: Tax, net
 export const DocumentCharge = Schema.Struct({ id: Schema.String, tax: Tax, net: Minor, attributedVat: Minor })
 export const TaxBucket = Schema.Struct({ tax: Tax, net: Minor, vat: Minor })
 
+const Ratio = Schema.Struct({ from: Schema.Number, to: Schema.Number })
+
+/** A rate used to convert line prices into the order currency, and the lines that used it. */
+export const FxRate = Schema.Struct({
+  from: Currency,
+  to: Currency,
+  ratio: Ratio,
+  feeBps: Schema.Number,
+  source: Schema.String,
+  rounding: Schema.optionalKey(RoundingMode),
+  lines: Schema.Array(Schema.String)
+})
+
+/** The order's totals in a report currency: converted per VAT bucket, then summed (BT-111). */
+export const FxReport = Schema.Struct({
+  currency: Currency,
+  ratio: Ratio,
+  source: Schema.String,
+  taxExclusive: Minor,
+  vat: Minor,
+  taxInclusive: Minor,
+  taxes: Schema.Array(TaxBucket)
+})
+
+export const Fx = Schema.Struct({ rates: Schema.Array(FxRate), reports: Schema.optionalKey(Schema.Array(FxReport)) })
+
 export const Applied = Schema.Struct({
   scope: Schema.Literals(["line", "order"]),
   kind: Schema.Literals(["discount", "charge"]),
@@ -242,6 +276,8 @@ export class Priced extends Schema.Class<Priced>("@pricing-kit/Order/Priced")({
   available: Schema.Array(Available),
   explain: Schema.Array(Explained),
   policy: Policy,
+  /** Rates and report-currency totals; absent when the order never touched another currency. */
+  fx: Schema.optionalKey(Fx),
   /** Content fingerprint of everything above: same input and policy, same hash. */
   hash: Schema.String
 }) {
