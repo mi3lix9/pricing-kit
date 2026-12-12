@@ -56,6 +56,7 @@ All issues are reported together: fix the whole list, then retry.
 | `charge.baseUnknown` | A bad `of` | `afterDiscounts`, `beforeDiscounts`, `afterCharges`; `afterItemCharges` on order charges only |
 | `charge.taxMissing` | An order charge with no `tax` | `Tax.vat(...)`, `Tax.exempt()`, ... or `"proportional"` |
 | `charge.proportionalNoBase` | A `"proportional"` order charge on lines worth nothing | Set an explicit `tax` on the charge |
+| `payable.negative` | The payable would go below zero | Reduce `payableRounding` |
 | `charge.inclusiveProportional` | A gross amount with `"proportional"` | `basis: "exclusive"` or one tax class |
 
 ## Settlement

@@ -160,6 +160,7 @@ Every `InvalidInput` issue has a stable `code`. Codes are grouped by what you ch
 | `charge.baseUnknown` | A bad `of` (or `afterItemCharges` on a line charge) | Use a base from the table in [Orders](03-orders.md#-charges) |
 | `charge.taxMissing` | An order charge without `tax` | `Tax.vat(...)`, `Tax.exempt()`, ... or `"proportional"` |
 | `charge.proportionalNoBase` | A `"proportional"` order charge whose eligible lines are worth nothing (free items, 100% discount, empty preview): there is no tax class to give it | Give the charge an explicit `tax`, or leave it off the order |
+| `payable.negative` | An approved `payableRounding` (or prepaid amount) would take the payable below zero | Reduce the rounding; a sale cannot pay out |
 | `charge.inclusiveProportional` | A gross amount with `tax: "proportional"` | Use `basis: "exclusive"` or one tax class |
 
 ### Settlement

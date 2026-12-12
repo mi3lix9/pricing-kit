@@ -17,6 +17,7 @@ import * as Result from "effect/Result"
 import { Currency } from "../Currency.js"
 import { InvalidInput, issue, type Issue, type PricingError, RefundExceeded } from "../Errors.js"
 import { allocate } from "../internal/Allocate.js"
+import { taxKey } from "../internal/Calc.js"
 import * as R from "../internal/Rational.js"
 import type { RoundingMode } from "../Pricing.js"
 import { Tax } from "../Tax.js"
@@ -188,8 +189,8 @@ const compute = (p: Priced, req: RefundRequest): Result.Result<Refund, PricingEr
   const feeGross = sum(fees.map((f) => gross(f.z)))
   // like any invoice, a credit note rounds VAT once per (category, rate) bucket, never per line
   const buckets = new Map<string, { net: bigint; bps: number }>()
-  const add = (tax: { readonly category: string; readonly bps: number }, n: bigint) => {
-    const k = `${tax.category}:${tax.bps}`
+  const add = (tax: Tax, n: bigint) => {
+    const k = taxKey(tax)
     buckets.set(k, { net: (buckets.get(k)?.net ?? 0n) + n, bps: tax.bps })
   }
   for (const l of lines) add(p.lines.find((x) => x.id === l.id)!.tax, l.z.net)

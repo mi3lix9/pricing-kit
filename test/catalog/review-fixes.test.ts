@@ -91,3 +91,30 @@ describe("proportional order charges", () => {
       expect(p.documentCharges.map((c) => [c.tax.category, c.net])).toEqual([["S", 1000n]])
     }))
 })
+
+describe("VAT buckets and hash", () => {
+  it.effect("exempt lines with different exemption codes stay in separate buckets", () =>
+    Effect.gen(function*() {
+      const p = yield* run(Order.price({ currency: Currency.SAR, lines: [
+        { id: "a", name: "A", quantity: 1, unitPrice: 1000n, tax: Tax.exempt("VATEX-SA-29") },
+        { id: "b", name: "B", quantity: 1, unitPrice: 2000n, tax: Tax.exempt("VATEX-SA-30") }
+      ] }))
+      expect(p.taxes.map((t) => [t.tax.code, t.net])).toEqual([["VATEX-SA-29", 1000n], ["VATEX-SA-30", 2000n]])
+    }))
+  it.effect("the hash does not depend on the caller's property order", () =>
+    Effect.gen(function*() {
+      const line = (tax: Tax.Tax) => ({ currency: Currency.SAR, lines: [{ id: "a", name: "A", quantity: 1, unitPrice: 1000n, tax }] })
+      const a = yield* run(Order.price(line({ category: "S", bps: 1500 })))
+      const b = yield* run(Order.price(line({ bps: 1500, category: "S" } as Tax.Tax)))
+      expect(a.hash).toBe(b.hash)
+    }))
+})
+
+describe("payable", () => {
+  it.effect("an approved payable rounding cannot make the payable negative", () =>
+    Effect.gen(function*() {
+      const e = yield* run(Order.price({ currency: Currency.SAR, lines: [{ id: "a", name: "A", quantity: 1, unitPrice: 100n, tax: Tax.zero("VATEX-SA-35") }],
+        payableRounding: { amount: -500n, approved: true } })).pipe(Effect.flip)
+      expect((e as InvalidInput).issues.map((i) => i.code)).toEqual(["payable.negative"])
+    }))
+})

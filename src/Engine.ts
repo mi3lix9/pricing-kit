@@ -203,7 +203,12 @@ const resolve = (input: Input, resolved: Resolved, currency: Currency, picks: Re
 
 /** FNV-1a (64-bit) over canonical JSON: a stable content fingerprint, not a security hash. */
 const fingerprint = (value: unknown): string => {
-  const text = JSON.stringify(value, (_, v) => (typeof v === "bigint" ? `${v}n` : v))
+  // keys sorted at every depth, so the caller's property order never changes the hash
+  const text = JSON.stringify(value, (_, v) =>
+    typeof v === "bigint" ? `${v}n`
+      : v !== null && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, (v as Record<string, unknown>)[k]]))
+      : v)
   let h = 0xcbf29ce484222325n
   for (let i = 0; i < text.length; i++) h = ((h ^ BigInt(text.charCodeAt(i))) * 0x100000001b3n) & 0xffffffffffffffffn
   return h.toString(16).padStart(16, "0")
@@ -254,6 +259,9 @@ export const compute = (input: Input, resolved: Resolved): Result.Result<Priced,
   const late: Array<Issue> = []
   if (calc.totals.prepaid > calc.totals.taxInclusive) {
     late.push(issue("prepaid.exceedsTotal", ["prepaid"], "Prepaid amount is more than the invoice total", "Prepay at most the tax-inclusive total"))
+  }
+  if (calc.totals.payable < 0n) {
+    late.push(issue("payable.negative", ["payableRounding"], "The payable would be below zero", "A sale cannot pay out: reduce the payable rounding (or the prepaid amount)"))
   }
   for (const id of calc.unapportioned) {
     const i = ruled.charges.findIndex((c) => c.id === id)

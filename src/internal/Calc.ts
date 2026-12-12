@@ -34,6 +34,8 @@ export interface Calculated {
 }
 
 const bps = (n: number): R.Rational => R.make(BigInt(n), 10000n)
+/** A VAT bucket: category and rate, plus the exemption code, so Z/E/O lines with different reasons never merge. */
+export const taxKey = (t: Tax): string => `${t.category}:${t.bps}:${t.code ?? ""}`
 /** 1 + rate: dividing a gross amount by it gives the net. */
 const grossFactor = (n: number): R.Rational => R.make(10000n + BigInt(n), 10000n)
 const minB = (a: bigint, b: bigint): bigint => (a < b ? a : b)
@@ -164,7 +166,7 @@ export const calculate = (o: ResolvedOrder): Calculated => {
     const perBucket = new Map<string, { tax: Tax; net: bigint }>()
     for (const [id, net] of shares) {
       const t = byLine.get(id)!.l.tax
-      const k = `${t.category}:${t.bps}`
+      const k = taxKey(t)
       perBucket.set(k, { tax: t, net: (perBucket.get(k)?.net ?? 0n) + net })
     }
     for (const b of [...perBucket.values()].sort((a, c) => taxOrder(a.tax, c.tax))) docDiscounts.push({ id: d.id, ...b })
@@ -223,7 +225,7 @@ export const calculate = (o: ResolvedOrder): Calculated => {
       // the charge follows the tax classes of the lines it is for (its eligible lines), weighted by their value
       const weights = new Map<string, { tax: Tax; w: bigint }>()
       for (const s of elig) {
-        const k = `${s.l.tax.category}:${s.l.tax.bps}`
+        const k = taxKey(s.l.tax)
         weights.set(k, { tax: s.l.tax, w: (weights.get(k)?.w ?? 0n) + eff(s) })
       }
       const buckets = [...weights.entries()].filter(([, v]) => v.w > 0n).sort((a, b) => taxOrder(a[1].tax, b[1].tax))
@@ -241,7 +243,7 @@ export const calculate = (o: ResolvedOrder): Calculated => {
   // 5. VAT per (category, rate) bucket, rounded once; lines and charges get their attributed share
   const buckets = new Map<string, { tax: Tax; net: bigint }>()
   const add = (t: Tax, n: bigint) => {
-    const k = `${t.category}:${t.bps}`
+    const k = taxKey(t)
     buckets.set(k, { tax: t, net: (buckets.get(k)?.net ?? 0n) + n })
   }
   for (const s of st) add(s.l.tax, eff(s))
