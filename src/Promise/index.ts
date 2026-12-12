@@ -14,6 +14,7 @@ import * as Order from "../Order/index.js"
 /** Each operation with its argument count; the twin takes `CallOptions` after them. */
 const operations = {
   price: [Order.price, 1],
+  check: [Order.check, 1],
   refund: [Order.refund, 2],
   split: [Order.split, 2]
 } as const
@@ -68,6 +69,7 @@ const make = (options: Options): PricingClient => {
 
   return {
     price: twin(operations.price) as PricingClient["price"],
+    check: twin(operations.check) as PricingClient["check"],
     refund: twin(operations.refund) as PricingClient["refund"],
     split: twin(operations.split) as PricingClient["split"],
     dispose,

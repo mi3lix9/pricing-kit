@@ -7,6 +7,7 @@ import { Schema } from "effect"
 import { Charge } from "../Charge.js"
 import { Currency } from "../Currency.js"
 import { Discount } from "../Discount.js"
+import { Issue } from "../Errors.js"
 import { Money } from "../Money.js"
 import { Options, RoundingMode } from "../Pricing.js"
 import { Ref } from "../RuleRef.js"
@@ -249,6 +250,18 @@ export type Explained = typeof Explained.Type
 /** Manual rules that match a line now: an offer, not an application. */
 export const Available = Schema.Struct({ lineId: Schema.String, rules: Schema.Array(Schema.String) })
 export type Available = typeof Available.Type
+
+/**
+ * What `Order.check` returns: whether the order would price, the problems that stop it (the same issues
+ * `InvalidInput` lists), and the rule outcome `Priced` carries. Absent rule data when `ok` is false.
+ */
+export const Checked = Schema.Struct({
+  ok: Schema.Boolean,
+  issues: Schema.Array(Issue),
+  available: Schema.Array(Available),
+  explain: Schema.Array(Explained)
+})
+export type Checked = typeof Checked.Type
 
 export const Policy = Schema.Struct({
   options: Options,

@@ -9,7 +9,7 @@ import type { Effect } from "effect"
 import type { Order, PricingError } from "../../src/index.js"
 import type { PricingClient } from "../../src/promise.js"
 
-type Operations = { readonly price: typeof Order.price; readonly refund: typeof Order.refund; readonly split: typeof Order.split }
+type Operations = { readonly price: typeof Order.price; readonly check: typeof Order.check; readonly refund: typeof Order.refund; readonly split: typeof Order.split }
 type Args<F> = F extends (...args: [...infer P, options?: infer _O]) => unknown ? P : never
 type Client = PricingClient
 
@@ -30,6 +30,7 @@ type Parity = {
 
 it("every Effect operation has a Promise twin with the same input and output", () => {
   expectTypeOf<Parity["price"]>().toEqualTypeOf<{ input: true; output: true; errors: true; signal: true }>()
+  expectTypeOf<Parity["check"]>().toEqualTypeOf<{ input: true; output: true; errors: true; signal: true }>()
   expectTypeOf<Parity["refund"]>().toEqualTypeOf<{ input: true; output: true; errors: true; signal: true }>()
   expectTypeOf<Parity["split"]>().toEqualTypeOf<{ input: true; output: true; errors: true; signal: true }>()
   expectTypeOf<keyof Client>().toEqualTypeOf<keyof Operations | "dispose" | typeof Symbol.asyncDispose>()

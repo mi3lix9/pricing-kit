@@ -7,7 +7,7 @@ import { DateTime, Effect, Schema, SchemaIssue } from "effect"
 import * as Catalog from "../Catalog.js"
 import type { Currency } from "../Currency.js"
 import * as Engine from "../Engine.js"
-import { InvalidInput, issue } from "../Errors.js"
+import { InvalidInput, issue, type Issue } from "../Errors.js"
 import * as Currencies from "../Currencies.js"
 import * as FxRates from "../FxRates.js"
 import { resolveCatalog } from "../internal/CatalogResolve.js"
@@ -15,7 +15,7 @@ import * as Fx from "../internal/Fx.js"
 import * as Pricing from "../Pricing.js"
 import * as Rules from "../Rules.js"
 import * as Taxes from "../Taxes.js"
-import { Input } from "./Model.js"
+import { type Checked, Input } from "./Model.js"
 
 export * from "./Model.js"
 export * from "./Refund.js"
@@ -88,3 +88,23 @@ export const price = Effect.fn("Order.price")(function*(input: Input) {
     ...(used && cat !== undefined ? { catalog: cat } : {})
   }))
 })
+
+const failed = (issues: ReadonlyArray<Issue>): Checked => ({ ok: false, issues, available: [], explain: [] })
+
+/**
+ * The same resolution as `price` (catalog, rules, schedules, conditions), asked before checkout: which
+ * manual rules staff could still apply (`available`), which rules matched but did not apply and why
+ * (`explain`), and the input problems that would stop `price`. A rejected rule is data, never a failure;
+ * an input problem, a rule conflict, a missing rate or a unit mismatch comes back as an issue. It fails
+ * only when the deployment is wrong (`TaxesNotConfigured`) or a source is down.
+ */
+export const check = (input: Input) =>
+  price(input).pipe(
+    Effect.map((p): Checked => ({ ok: true, issues: [], available: p.available, explain: p.explain })),
+    Effect.catchTags({
+      InvalidInput: (e) => Effect.succeed(failed(e.issues)),
+      RuleConflict: (e) => Effect.succeed(failed([issue("rule.conflict", [], e.message, e.fix)])),
+      UnitMismatch: (e) => Effect.succeed(failed([issue("unit.mismatch", [...e.path], e.message, e.fix)])),
+      FxRateMissing: (e) => Effect.succeed(failed([issue("fx.rateMissing", [...e.path], e.message, e.fix)]))
+    })
+  )
