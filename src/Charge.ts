@@ -15,6 +15,7 @@
  */
 import { Schema } from "effect"
 import { Basis, Per } from "./Discount.js"
+import { Levy } from "./Levy.js"
 import * as Rule from "./Rule.js"
 import { Tax } from "./Tax.js"
 
@@ -27,6 +28,8 @@ const common = {
   eligible: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Order charges only. */
   tax: Schema.optionalKey(Schema.Union([Tax, Schema.Literal("proportional")])),
+  /** Order charges only: non-VAT taxes on the charge's net (`Levy`). With `"proportional"` they tax the whole charge. */
+  levies: Schema.optionalKey(Schema.Array(Levy)),
   minNet: Schema.optionalKey(Schema.BigIntFromString),
   maxNet: Schema.optionalKey(Schema.BigIntFromString),
   /** Set by the constructors: tells a discount from a charge in a `Rules` list. */
@@ -56,6 +59,7 @@ type Extras = {
   readonly name?: string
   readonly eligible?: ReadonlyArray<string>
   readonly tax?: Tax | "proportional"
+  readonly levies?: ReadonlyArray<Levy>
   readonly minNet?: bigint
   readonly maxNet?: bigint
 } & Rule.Extras

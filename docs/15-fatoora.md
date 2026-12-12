@@ -66,6 +66,12 @@ Order discounts stay document allowances on both sides: lines keep their amounts
 | `Z`, `E` | A VATEX code of that category on the tax: `Tax.zero("VATEX-SA-35")`, `Tax.exempt("VATEX-SA-29")`. Without one, or with another category's code, the adapter fails `ExemptionCodeInvalid` |
 | `O` | Nothing: it defaults to `VATEX-SA-OOS`. Category `O` carries no VAT in the totals |
 
+## 🏛️ Levies
+
+VAT is the only tax an invoice input carries. An order with [levies](04-taxes.md#-more-than-one-tax-levies) (a non-VAT tax on a line or an order charge) is **refused**: `simplified`, `standard` and `creditNote` fail `NotExpressible`, naming the levy ids. A levy is never folded into VAT, which would misstate both the VAT figure and its base. fatoora-kit has no field for it, and its recomputed `taxInclusive` would differ from the order's anyway.
+
+If a fee must appear on the invoice, price it as an order charge with its own VAT class and no levy; if it is a levy, issue that document outside ZATCA.
+
 ## ✅ Totals reconciliation
 
 `Fatoora.totals(input)` computes what fatoora-kit computes from an input (XML standard §9, §10): a line is quantity × price rounded to 2 decimals, minus its allowance, plus its charge; VAT is rounded half-up **once per category and rate** over lines, charges and allowances. It returns nine decimal strings: `lineExtension`, `allowances`, `charges`, `taxExclusive`, `vat`, `taxInclusive`, `prepaid`, `rounding`, `payable`.

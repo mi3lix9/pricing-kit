@@ -54,6 +54,10 @@ All issues are reported together: fix the whole list, then retry.
 | `adjustment.duplicateId` | Two in one list share an id | Unique ids per list |
 | `adjustment.unknownLine`, `adjustment.duplicateLine` | `eligible` names an unknown line, or lists one twice | Ids of lines on this order, once each |
 | `charge.baseUnknown` | A bad `of` | `afterDiscounts`, `beforeDiscounts`, `afterCharges`; `afterItemCharges` on order charges only |
+| `levy.rate` | A levy at 0 or below | `bps` above 0; leave a 0% levy off |
+| `levy.basis` | A basis that is not `"additive"` or `"inclusive"` | `Levy.additive(...)` or `Levy.inclusive(...)` |
+| `levy.duplicate` | The same `id` and `bps` twice in one `levies` list | List each levy once |
+| `levy.itemCharge` | `levies` on an item (line) charge | Put the levy on the line, or make the charge an order charge |
 | `charge.taxMissing` | An order charge with no `tax` | `Tax.vat(...)`, `Tax.exempt()`, ... or `"proportional"` |
 | `charge.proportionalNoBase` | A `"proportional"` order charge on lines worth nothing | Set an explicit `tax` on the charge |
 | `payable.negative` | The payable would go below zero | Reduce `payableRounding` |

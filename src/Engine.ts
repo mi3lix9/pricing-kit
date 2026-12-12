@@ -16,6 +16,8 @@ import { type Calculated, calculate } from "./internal/Calc.js"
 import type { CatalogFacts } from "./internal/CatalogResolve.js"
 import { type Application, resolveRules, type RulesContext } from "./internal/RuleResolver.js"
 import * as Fx from "./internal/Fx.js"
+import type { Levy } from "./Levy.js"
+import * as Match from "./Match.js"
 import type { ResolvedLine, ResolvedOrder } from "./internal/Resolved.js"
 import { type Available, type Explained, type Input, Priced } from "./Order/Model.js"
 import type { Rule } from "./RuleRef.js"
@@ -57,6 +59,19 @@ const checkTax = (t: Tax, path: Path, out: Array<Issue>): void => {
   }
 }
 
+const checkLevies = (levies: ReadonlyArray<Levy>, path: Path, out: Array<Issue>): void => {
+  const seen = new Set<string>()
+  levies.forEach((lv, i) => {
+    const p = [...path, i]
+    if (lv.basis !== "additive" && lv.basis !== "inclusive") out.push(issue("levy.basis", [...p, "basis"], `Unknown levy basis ${JSON.stringify(lv.basis)}`, "Use \"additive\" or \"inclusive\""))
+    if (!Number.isSafeInteger(lv.bps)) out.push(issue("count.notInteger", [...p, "bps"], `Levy rate ${lv.bps} is not an integer`, "Rates are basis points: 5% → 500"))
+    else if (lv.bps <= 0) out.push(issue("levy.rate", [...p, "bps"], `Levy rate ${lv.bps} must be above 0`, "Leave a 0% levy off"))
+    const k = `${lv.id}:${lv.bps}`
+    if (seen.has(k)) out.push(issue("levy.duplicate", [...p, "id"], `Levy ${JSON.stringify(lv.id)} at ${lv.bps} bps is listed twice`, "List each levy once"))
+    seen.add(k)
+  })
+}
+
 const checkAdjustments = (
   list: ReadonlyArray<Discount | Charge>, kind: "discount" | "charge", path: Path, order: boolean,
   lineIds: ReadonlySet<string>, out: Array<Issue>
@@ -93,6 +108,10 @@ const checkAdjustments = (
       if (c._tag === "Percent" && c.of !== undefined && (!OFS.includes(c.of) || (!order && c.of === "afterItemCharges"))) {
         out.push(issue("charge.baseUnknown", [...p, "of"], `${JSON.stringify(c.of)} is not a calculation base here`,
           `Use ${order ? OFS.join(", ") : "afterDiscounts, beforeDiscounts or afterCharges"}`))
+      }
+      if (c.levies !== undefined) {
+        if (order) checkLevies(c.levies, [...p, "levies"], out)
+        else out.push(issue("levy.itemCharge", [...p, "levies"], "An item charge is taxed with its line's levies", "Put the levy on the line, or move the charge to the order"))
       }
       if (order) {
         if (c.tax === undefined) out.push(issue("charge.taxMissing", [...p, "tax"], "An order charge needs a tax class", "Set tax: Tax.vat({ bps }), Tax.exempt(), ... or \"proportional\""))
@@ -148,6 +167,7 @@ const validate = (input: Input): Array<Issue> => {
       }
     }
     if (l.tax !== undefined) checkTax(l.tax, [...p, "tax"], out)
+    if (l.levies !== undefined) checkLevies(l.levies, [...p, "levies"], out)
     checkAdjustments(l.discounts ?? [], "discount", [...p, "discounts"], false, ids, out)
     checkAdjustments(l.charges ?? [], "charge", [...p, "charges"], false, ids, out)
   })
@@ -172,6 +192,11 @@ const defaultTax = (state: State): Tax =>
   state._tag !== "provided" ? { category: "O", bps: 0 }
   : state.taxes.find((t) => t.category === "S") ?? state.taxes[0] ?? { category: "O", bps: 0 }
 
+/** The `Taxes` levies whose matchers accept the line. */
+const targeted = (levies: ReadonlyArray<Levy> | undefined, l: Input["lines"][number]): ReadonlyArray<Levy> =>
+  (levies ?? []).filter((lv) => (lv.on === undefined || Match.test(lv.on, l)) && (lv.exclude === undefined || !Match.test(lv.exclude, l)))
+    .map(({ on: _on, exclude: _exclude, ...rest }) => rest)
+
 const resolve = (input: Input, resolved: Resolved, currency: Currency, picks: ReadonlyArray<Fx.Picked>): ResolvedOrder => {
   const fallback = defaultTax(resolved.taxes)
   const lines: Array<ResolvedLine> = input.lines.map((l, i) => {
@@ -183,6 +208,7 @@ const resolve = (input: Input, resolved: Resolved, currency: Currency, picks: Re
       ...(picks[i]!.rate ? { fx: { ...Fx.factor(picks[i]!.rate!), ...(picks[i]!.rate!.rounding === undefined ? {} : { rounding: picks[i]!.rate!.rounding }) } } : {}),
       per: { quantity: l.per?.quantity ?? 1, unit: l.per?.unit ?? unit },
       tax: l.tax ?? fallback,
+      levies: l.levies ?? (resolved.taxes._tag === "provided" ? targeted(resolved.taxes.levies, l) : []),
       priceIncludesTax: l.priceIncludesTax ?? resolved.options.pricesIncludeTax,
       discounts: l.discounts ?? [], charges: l.charges ?? []
     }
@@ -280,13 +306,13 @@ export const compute = (input: Input, resolved: Resolved): Result.Result<Priced,
     }
   }
   const fxRates = Fx.rateRecords(currency, picks, input.lines.map((l) => l.id))
-  const fxReports = reports.map((c, i) => Fx.report(c, currency, reportRates[i], calc.taxes, resolved.options.rounding))
+  const fxReports = reports.map((c, i) => Fx.report(c, currency, reportRates[i], calc.taxes, resolved.options.rounding, calc.levies))
   const body = {
     currency: order.currency,
     ...(order.merchant === undefined ? {} : { merchant: order.merchant }),
     lines: cat === undefined ? calc.lines : calc.lines.map((l) => ({ ...l, ...cat.lines[l.id] })),
     documentDiscounts: calc.documentDiscounts, documentCharges: calc.documentCharges,
-    taxes: calc.taxes, adjustments: calc.adjustments, totals: calc.totals,
+    taxes: calc.taxes, ...(calc.levies.length === 0 ? {} : { levies: calc.levies }), adjustments: calc.adjustments, totals: calc.totals,
     ...(calc.quote === undefined ? {} : { quote: calc.quote }),
     available, explain: [...explain, ...ineffective(applications, calc)],
     policy,

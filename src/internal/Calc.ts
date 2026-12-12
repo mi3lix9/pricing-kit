@@ -12,6 +12,7 @@
  * Order discounts are document-level allowances: a line's `invoiceNet` excludes
  * them, its `effectiveNet` includes them.
  */
+import { key as levyKey, type Levy } from "../Levy.js"
 import type { Applied, PricedLine } from "../Order/Model.js"
 import type { Tax } from "../Tax.js"
 import { allocate, byId } from "./Allocate.js"
@@ -23,9 +24,11 @@ export interface Calculated {
   readonly documentDiscounts: ReadonlyArray<{ id: string; tax: Tax; net: bigint }>
   readonly documentCharges: ReadonlyArray<{ id: string; tax: Tax; net: bigint; attributedVat: bigint }>
   readonly taxes: ReadonlyArray<{ tax: Tax; net: bigint; vat: bigint }>
+  /** Non-VAT buckets by id then rate; empty when no line or charge has a levy. */
+  readonly levies: ReadonlyArray<{ id: string; name?: string; bps: number; net: bigint; amount: bigint }>
   readonly adjustments: ReadonlyArray<Applied>
   readonly totals: {
-    lineNetTotal: bigint; documentDiscountNet: bigint; documentChargeNet: bigint; taxExclusive: bigint; vat: bigint
+    lineNetTotal: bigint; documentDiscountNet: bigint; documentChargeNet: bigint; taxExclusive: bigint; vat: bigint; levy?: bigint
     taxInclusive: bigint; prepaid: bigint; payableRounding: bigint; cashRounding: bigint; tip: bigint; payable: bigint
   }
   readonly quote?: { quotedPayable: bigint; difference: bigint; canCapture: boolean }
@@ -40,6 +43,10 @@ export const taxKey = (t: Tax): string => `${t.category}:${t.bps}:${t.code ?? ""
 const grossFactor = (n: number): R.Rational => R.make(10000n + BigInt(n), 10000n)
 const minB = (a: bigint, b: bigint): bigint => (a < b ? a : b)
 const maxB = (a: bigint, b: bigint): bigint => (a > b ? a : b)
+const levyBps = (ls: ReadonlyArray<Levy>, basis?: Levy["basis"]): number =>
+  ls.reduce((s, x) => (basis === undefined || x.basis === basis ? s + x.bps : s), 0)
+/** The line's whole tax rate in bps: what a gross-basis amount contains. */
+const rateOf = (l: { readonly tax: Tax; readonly levies: ReadonlyArray<Levy> }): number => l.tax.bps + levyBps(l.levies)
 const sumB = (xs: Iterable<bigint>): bigint => {
   let s = 0n
   for (const x of xs) s += x
@@ -53,7 +60,8 @@ const merchandise = (l: ResolvedLine, mode: R.RoundingMode): bigint => {
   const perBase = R.int(BigInt(l.per.quantity) * BigInt(l.per.unit.factor))
   const local = R.mul(R.int(l.unitPrice), R.div(qtyBase, perBase))
   const raw = l.fx ? R.mul(local, R.make(l.fx.num, l.fx.den)) : local
-  return R.round(l.priceIncludesTax ? R.div(raw, grossFactor(l.tax.bps)) : raw, l.fx?.rounding ?? mode)
+  // the price holds its inclusive taxes: VAT when prices include it, plus every inclusive levy, backed out together
+  return R.round(R.div(raw, grossFactor((l.priceIncludesTax ? l.tax.bps : 0) + levyBps(l.levies, "inclusive"))), l.fx?.rounding ?? mode)
 }
 
 /** Net of a fixed amount: multiplied by the units first, converted from gross second, rounded once. */
@@ -115,7 +123,7 @@ export const calculate = (o: ResolvedOrder): Calculated => {
       else runBase ??= cur
       const raw = d._tag === "Percent"
         ? R.round(R.mul(R.int(runBase ?? cur), bps(d.bps)), rd)
-        : fixedNet(d.amount, d.basis, d.per === "unit", u, s.l.tax.bps, rd)
+        : fixedNet(d.amount, d.basis, d.per === "unit", u, rateOf(s.l), rd)
       const requested = d.maxNet === undefined ? raw : minB(raw, d.maxNet)
       const applied = minB(requested, cur)
       cur -= applied
@@ -145,12 +153,12 @@ export const calculate = (o: ResolvedOrder): Calculated => {
     if (d._tag === "Amount" && d.basis === "inclusive") {
       requestedBasis = "inclusive"
       requestedAmount = d.amount
-      const g = elig.map((s) => ({ id: s.l.id, weight: R.mul(R.int(base.get(s.l.id)!), grossFactor(s.l.tax.bps)) }))
+      const g = elig.map((s) => ({ id: s.l.id, weight: R.mul(R.int(base.get(s.l.id)!), grossFactor(rateOf(s.l))) }))
       const Wg = R.floor(R.sum(g.map((x) => x.weight)))
       grossShares = allocate(minB(d.amount, Wg), g)
       for (const [id, gross] of grossShares) {
         const s = byLine.get(id)!
-        shares.push([id, minB(base.get(id)!, R.round(R.div(R.int(gross), grossFactor(s.l.tax.bps)), rd))])
+        shares.push([id, minB(base.get(id)!, R.round(R.div(R.int(gross), grossFactor(rateOf(s.l))), rd))])
       }
     } else {
       const raw = d._tag === "Percent" ? R.round(R.mul(R.int(addSnap === undefined ? W : sumB(elig.map((s) => addSnap!.get(s.l.id)!))), bps(d.bps)), rd) : d.amount
@@ -190,7 +198,7 @@ export const calculate = (o: ResolvedOrder): Calculated => {
       const after = rem.get(s.l.id)!
       const raw = c._tag === "Percent"
         ? R.round(R.mul(R.int(c.of === "beforeDiscounts" ? s.merch : c.of === "afterCharges" ? after + prior : after), bps(c.bps)), rp)
-        : fixedNet(c.amount, c.basis, c.per === "unit", u, s.l.tax.bps, rp)
+        : fixedNet(c.amount, c.basis, c.per === "unit", u, rateOf(s.l), rp)
       const amt = clamp(raw, c)
       prior += amt
       s.itemCharge += amt
@@ -203,6 +211,7 @@ export const calculate = (o: ResolvedOrder): Calculated => {
 
   // 4. order charges, in order; percentage bases per `of`, never including themselves
   const docCharges: Array<{ id: string; tax: Tax; net: bigint }> = []
+  const docLevies: Array<ReadonlyArray<Levy>> = [] // by index of docCharges
   const unapportioned: Array<string> = []
   let priorOrder = 0n
   for (const c of o.charges) {
@@ -216,7 +225,7 @@ export const calculate = (o: ResolvedOrder): Calculated => {
         : discounted
       net = R.round(R.mul(R.int(base), bps(c.bps)), rp)
     } else {
-      const rate = c.tax === undefined || c.tax === "proportional" ? 0 : c.tax.bps
+      const rate = (c.tax === undefined || c.tax === "proportional" ? 0 : c.tax.bps) + levyBps(c.levies ?? [])
       net = fixedNet(c.amount, c.basis, false, R.one, rate, rp)
     }
     net = clamp(net, c)
@@ -234,9 +243,13 @@ export const calculate = (o: ResolvedOrder): Calculated => {
         continue
       }
       const split = allocate(net, buckets.map(([k, v]) => ({ id: k, weight: R.int(v.w) })))
-      for (const [k, v] of buckets) docCharges.push({ id: c.id, tax: v.tax, net: split.find(([id]) => id === k)![1] })
+      for (const [k, v] of buckets) {
+        docCharges.push({ id: c.id, tax: v.tax, net: split.find(([id]) => id === k)![1] })
+        docLevies.push(c.levies ?? [])
+      }
     } else {
       docCharges.push({ id: c.id, tax: c.tax, net })
+      docLevies.push(c.levies ?? [])
     }
   }
 
@@ -264,6 +277,35 @@ export const calculate = (o: ResolvedOrder): Calculated => {
     }
   }
 
+  // 5b. levies: each on its own base (the line's effective net, the charge's net), never on VAT or another levy
+  const levyBase = new Map<string, { levy: Levy; net: bigint }>()
+  const carriers: Array<{ ref: string; net: bigint; levies: ReadonlyArray<Levy> }> = [
+    ...st.map((s) => ({ ref: `0:${s.l.id}`, net: eff(s), levies: s.l.levies })),
+    ...docCharges.map((c, i) => ({ ref: `1:${String(i).padStart(8, "0")}`, net: c.net, levies: docLevies[i]! }))
+  ]
+  for (const c of carriers) {
+    for (const lv of c.levies) {
+      const k = levyKey(lv)
+      levyBase.set(k, { levy: lv, net: (levyBase.get(k)?.net ?? 0n) + c.net })
+    }
+  }
+  const levies = [...levyBase.entries()]
+    .sort(([, a], [, b]) => byId(a.levy.id, b.levy.id) || a.levy.bps - b.levy.bps)
+    .map(([k, b]) => ({
+      k, id: b.levy.id, ...(b.levy.name === undefined ? {} : { name: b.levy.name }), bps: b.levy.bps,
+      net: b.net, amount: R.round(R.mul(R.int(b.net), bps(b.levy.bps)), rt)
+    }))
+  const levyShare = new Map<string, Array<{ id: string; bps: number; amount: bigint }>>() // carrier ref → its shares
+  for (const b of levies) {
+    const items = carriers.filter((c) => c.levies.some((lv) => levyKey(lv) === b.k)).map((c) => ({ id: c.ref, exact: R.mul(R.int(c.net), bps(b.bps)) }))
+    for (const [ref, amount] of distribute(b.amount, items)) levyShare.set(ref, [...(levyShare.get(ref) ?? []), { id: b.id, bps: b.bps, amount }])
+  }
+  const levyOf = (ref: string) => {
+    const shares = levyShare.get(ref)
+    return shares === undefined ? {} : { levies: shares }
+  }
+  const sumShares = (ref: string): bigint => sumB((levyShare.get(ref) ?? []).map((x) => x.amount))
+
   const lines: Array<PricedLine> = st.map((s) => {
     const attributedVat = lineAttr.get(s.l.id) ?? 0n
     return {
@@ -273,7 +315,7 @@ export const calculate = (o: ResolvedOrder): Calculated => {
       merchandiseNet: s.merch, itemDiscountNet: s.itemDisc, orderDiscountNet: s.orderDisc, itemChargeNet: s.itemCharge,
       invoiceNet: inv(s), effectiveNet: eff(s),
       lineVat: R.round(R.mul(R.int(inv(s)), bps(s.l.tax.bps)), rt),
-      attributedVat, attributedGross: eff(s) + attributedVat
+      attributedVat, attributedGross: eff(s) + attributedVat + sumShares(`0:${s.l.id}`), ...levyOf(`0:${s.l.id}`)
     }
   })
 
@@ -283,7 +325,8 @@ export const calculate = (o: ResolvedOrder): Calculated => {
   const documentChargeNet = sumB(docCharges.map((c) => c.net))
   const taxExclusive = lineNetTotal - documentDiscountNet + documentChargeNet
   const vat = sumB(taxes.map((t) => t.vat))
-  const taxInclusive = taxExclusive + vat
+  const levy = sumB(levies.map((b) => b.amount))
+  const taxInclusive = taxExclusive + vat + levy
   const before = taxInclusive - o.prepaid + o.payableRounding
   let cashRounding = 0n
   const cr = o.cashRounding
@@ -300,11 +343,12 @@ export const calculate = (o: ResolvedOrder): Calculated => {
     unapportioned,
     lines,
     documentDiscounts: docDiscounts,
-    documentCharges: docCharges.map((c, i) => ({ ...c, attributedVat: chargeAttr.get(i) ?? 0n })),
+    documentCharges: docCharges.map((c, i) => ({ ...c, attributedVat: chargeAttr.get(i) ?? 0n, ...levyOf(`1:${String(i).padStart(8, "0")}`) })),
     taxes,
+    levies: levies.map(({ k: _k, ...b }) => b),
     adjustments: [...lineDiscounts, ...orderDiscounts, ...lineCharges],
     totals: {
-      lineNetTotal, documentDiscountNet, documentChargeNet, taxExclusive, vat, taxInclusive,
+      lineNetTotal, documentDiscountNet, documentChargeNet, taxExclusive, vat, ...(levies.length === 0 ? {} : { levy }), taxInclusive,
       prepaid: o.prepaid, payableRounding: o.payableRounding, cashRounding, tip, payable
     },
     ...(o.quotedPayable === undefined ? {} : {

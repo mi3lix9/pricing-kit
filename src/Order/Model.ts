@@ -8,6 +8,7 @@ import { Charge } from "../Charge.js"
 import { Currency } from "../Currency.js"
 import { Discount } from "../Discount.js"
 import { Issue } from "../Errors.js"
+import { Levy } from "../Levy.js"
 import { Money } from "../Money.js"
 import { Options, RoundingMode } from "../Pricing.js"
 import { Ref } from "../RuleRef.js"
@@ -35,6 +36,8 @@ export const Line = Schema.Struct({
   per: Schema.optionalKey(Schema.Struct({ quantity: Schema.Number, unit: Schema.optionalKey(Unit) })),
   /** Defaults to the standard-rated entry of `Taxes`. */
   tax: Schema.optionalKey(Tax),
+  /** Non-VAT taxes stacked on the line (`Levy`). Absent: the `Taxes` levies that match the line; `[]`: none. */
+  levies: Schema.optionalKey(Schema.Array(Levy)),
   /** Defaults to `Pricing.Options.pricesIncludeTax`. */
   priceIncludesTax: Schema.optionalKey(Schema.Boolean),
   /** What was sold, for rule matching and catalog lookup (Square catalog_object_id, commercetools product/variant). */
@@ -122,6 +125,11 @@ export const Input = Schema.Struct({
 })
 export type Input = typeof Input.Type
 
+/** One levy's amount on a line or charge. */
+export const LevyAmount = Schema.Struct({ id: Schema.String, bps: Schema.Int, amount: Minor })
+/** A levy bucket: same `id` and `bps`. `net` is the base it was taxed on, `amount` the tax, rounded once with `rounding.tax`. */
+export const LevyBucket = Schema.Struct({ id: Schema.String, name: Schema.optionalKey(Schema.String), bps: Schema.Int, net: Minor, amount: Minor })
+
 export const PricedLine = Schema.Struct({
   id: Schema.String,
   name: Schema.optionalKey(Schema.String),
@@ -143,6 +151,8 @@ export const PricedLine = Schema.Struct({
   /** This line's share of the bucket VAT (largest remainder): what the customer's receipt shows. */
   attributedVat: Minor,
   attributedGross: Minor,
+  /** This line's share of each levy bucket (`attributedGross` includes them). Absent when the line has no levies. */
+  levies: Schema.optionalKey(Schema.Array(LevyAmount)),
   /** The line a modifier belongs to. */
   relatedTo: Schema.optionalKey(Schema.String),
   /**
@@ -181,7 +191,7 @@ export const PricedLine = Schema.Struct({
 export type PricedLine = typeof PricedLine.Type
 
 export const DocumentDiscount = Schema.Struct({ id: Schema.String, tax: Tax, net: Minor })
-export const DocumentCharge = Schema.Struct({ id: Schema.String, tax: Tax, net: Minor, attributedVat: Minor })
+export const DocumentCharge = Schema.Struct({ id: Schema.String, tax: Tax, net: Minor, attributedVat: Minor, levies: Schema.optionalKey(Schema.Array(LevyAmount)) })
 export const TaxBucket = Schema.Struct({ tax: Tax, net: Minor, vat: Minor })
 
 const Ratio = Schema.Struct({ from: Schema.Number, to: Schema.Number })
@@ -205,7 +215,9 @@ export const FxReport = Schema.Struct({
   taxExclusive: Minor,
   vat: Minor,
   taxInclusive: Minor,
-  taxes: Schema.Array(TaxBucket)
+  taxes: Schema.Array(TaxBucket),
+  /** Levies in the report currency (each bucket converted, rounded once with `rounding.tax`); inside `taxInclusive`. */
+  levy: Schema.optionalKey(Minor)
 })
 
 export const Fx = Schema.Struct({ rates: Schema.Array(FxRate), reports: Schema.optionalKey(Schema.Array(FxReport)) })
@@ -234,6 +246,8 @@ export const Totals = Schema.Struct({
   documentChargeNet: Minor,
   taxExclusive: Minor,
   vat: Minor,
+  /** Sum of all levy buckets; present only when the order has levies. `taxInclusive` includes it, `vat` never does. */
+  levy: Schema.optionalKey(Minor),
   taxInclusive: Minor,
   prepaid: Minor,
   payableRounding: Minor,
@@ -294,6 +308,8 @@ export class Priced extends Schema.Class<Priced>("@pricing-kit/Order/Priced")({
   documentDiscounts: Schema.Array(DocumentDiscount),
   documentCharges: Schema.Array(DocumentCharge),
   taxes: Schema.Array(TaxBucket),
+  /** Non-VAT tax buckets (`Levy`), by id then rate. Absent when no line or charge has a levy. */
+  levies: Schema.optionalKey(Schema.Array(LevyBucket)),
   adjustments: Schema.Array(Applied),
   totals: Totals,
   quote: Schema.optionalKey(Quote),

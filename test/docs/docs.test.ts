@@ -6,7 +6,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Cause, DateTime, Effect, Layer, Schema } from "effect"
 import {
-  Catalog, CatalogUnavailable, Charge, Currency, Discount, Fx, Match, Money, Order, Preset, Pricing, Rules, Tax, Taxes, Unit,
+  Catalog, CatalogUnavailable, Charge, Currency, Discount, Fx, Levy, Match, Money, Order, Preset, Pricing, Rules, Tax, Taxes, Unit,
   isPricingError
 } from "../../src/index.js"
 import { Allocate, Engine, Rational } from "../../src/advanced.js"
@@ -249,6 +249,50 @@ describe("taxes", () => {
     const e = await fail(Order.price({ currency: Currency.SAR, lines: [{ id: "a", quantity: 1, unitPrice: 100n }] }))
     expect(e._tag).toBe("TaxesNotConfigured")
     if (e._tag === "TaxesNotConfigured") expect(e.fix).toBe("Provide Preset.Ksa, Taxes.layer([...]) or Taxes.none")
+  })
+})
+
+describe("taxes: levies", () => {
+  const vat = Tax.vat({ bps: 1500 })
+  const policy = (levies?: ReadonlyArray<Levy.Levy>) => Layer.mergeAll(Pricing.layer({ pricesIncludeTax: false }), Taxes.layer([vat], levies))
+
+  it("VAT plus an additive municipality tax", async () => {
+    const priced = await run(Order.price({
+      currency: Currency.SAR,
+      lines: [{ id: "a", quantity: 1, unitPrice: 10000n, levies: [Levy.additive({ id: "muni", bps: 500 })] }]
+    }).pipe(Effect.provide(policy())))
+    expect(priced.totals.vat).toBe(1500n) // VAT only
+    expect(priced.totals.levy).toBe(500n)
+    expect(priced.totals.taxInclusive).toBe(12000n)
+    expect(priced.levies).toEqual([{ id: "muni", bps: 500, net: 10000n, amount: 500n }])
+  })
+
+  it("a price that holds VAT and an inclusive levy", async () => {
+    const priced = await run(Order.price({
+      currency: Currency.SAR,
+      lines: [{ id: "a", quantity: 1, unitPrice: 12000n, priceIncludesTax: true, levies: [Levy.inclusive({ id: "muni", bps: 500 })] }]
+    }).pipe(Effect.provide(policy())))
+    expect(priced.totals.taxExclusive).toBe(10000n) // 12000 / 1.20
+    expect([priced.totals.vat, priced.totals.levy, priced.totals.payable]).toEqual([1500n, 500n, 12000n])
+  })
+
+  it("Taxes levies reach the lines their matcher accepts", async () => {
+    const tourism = Levy.additive({ id: "tourism", bps: 200, on: Match.tags(["lodging"]) })
+    const priced = await run(Order.price({
+      currency: Currency.SAR,
+      lines: [{ id: "room", quantity: 1, unitPrice: 10000n, tags: ["lodging"] }, { id: "meal", quantity: 1, unitPrice: 5000n }]
+    }).pipe(Effect.provide(policy([tourism]))))
+    expect(priced.line("room").levies).toEqual([{ id: "tourism", bps: 200, amount: 200n }])
+    expect(priced.line("meal").levies).toBeUndefined()
+  })
+
+  it("an order charge carries levies too", async () => {
+    const priced = await run(Order.price({
+      currency: Currency.SAR,
+      lines: [{ id: "a", quantity: 1, unitPrice: 10000n }],
+      charges: [Charge.amount({ id: "fee", amount: 1000n, basis: "exclusive", per: "order", tax: vat, levies: [Levy.additive({ id: "muni", bps: 500 })] })]
+    }).pipe(Effect.provide(policy())))
+    expect(priced.documentCharges[0]!.levies).toEqual([{ id: "muni", bps: 500, amount: 50n }])
   })
 })
 

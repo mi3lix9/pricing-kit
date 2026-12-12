@@ -5,26 +5,31 @@
  */
 import { Cache, Context, DateTime, Duration, Effect, Layer, Option } from "effect"
 import type { SourceUnavailable } from "./Errors.js"
+import type { Levy } from "./Levy.js"
 import type { Tax } from "./Tax.js"
 
 export type State =
   | { readonly _tag: "unconfigured" }
   | { readonly _tag: "none" }
-  | { readonly _tag: "provided"; readonly taxes: ReadonlyArray<Tax> }
+  | { readonly _tag: "provided"; readonly taxes: ReadonlyArray<Tax>; readonly levies?: ReadonlyArray<Levy> }
 
 export const Service = Context.Reference<State>("@pricing-kit/Taxes", { defaultValue: () => ({ _tag: "unconfigured" }) })
 
-/** The tax set for every order. A line without its own `tax` uses the standard-rated (`S`) entry. */
-export const layer = (taxes: ReadonlyArray<Tax>): Layer.Layer<never> =>
-  Layer.succeed(Service, { _tag: "provided", taxes })
+/**
+ * The tax set for every order. A line without its own `tax` uses the standard-rated (`S`) entry.
+ * `levies` are non-VAT taxes added to every line their `on` / `exclude` matchers accept (default: all lines),
+ * unless the line sets its own `levies`. Only this layer and `withTaxes` carry them: a `Taxes.make` loader sets VAT only.
+ */
+export const layer = (taxes: ReadonlyArray<Tax>, levies?: ReadonlyArray<Levy>): Layer.Layer<never> =>
+  Layer.succeed(Service, { _tag: "provided", taxes, ...(levies === undefined ? {} : { levies }) })
 
 /** Explicitly price without taxes: lines without a `tax` are outside scope (`O`, 0%). */
 export const none: Layer.Layer<never> = Layer.succeed(Service, { _tag: "none" })
 
 /** Taxes for one effect: a branch in another country inside the same app. */
-export const withTaxes = (taxes: ReadonlyArray<Tax>) =>
+export const withTaxes = (taxes: ReadonlyArray<Tax>, levies?: ReadonlyArray<Levy>) =>
   <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-    Effect.provideService(self, Service, { _tag: "provided", taxes })
+    Effect.provideService(self, Service, { _tag: "provided", taxes, ...(levies === undefined ? {} : { levies }) })
 
 export { withTaxes as with }
 
