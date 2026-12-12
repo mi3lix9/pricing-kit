@@ -32,7 +32,7 @@ Source of truth: `node_modules/pricing-kit/src/` (types and TSDoc). Effect funct
 | Name | Use |
 |---|---|
 | `Preset.Ksa`, `Preset.ksa(patch)`, `Preset.Generic` | KSA VAT 15% inclusive; the same with a patch; no taxes |
-| `Pricing.layer(patch)`, `Pricing.withOptions(patch)`, `Pricing.defaults`, `Pricing.merge(base, patch)` | Options: `timeZone`, `pricesIncludeTax`, `rounding: { price, tax, discount }`, `priceOverrides: { channels, requireReason }` |
+| `Pricing.layer(patch)`, `Pricing.withOptions(patch)`, `Pricing.defaults`, `Pricing.merge(base, patch)` | Options: `timeZone`, `pricesIncludeTax`, `rounding: { price, tax, discount }`, `inclusiveBackOut: "line" | "bucket"` (default `"line"`), `priceOverrides: { channels, requireReason }` |
 | `Taxes.layer(taxes, levies?)`, `Taxes.none`, `Taxes.make(load)`, `Taxes.cached({ timeToLive })(layer)`, `Taxes.with(taxes, levies?)` | Tax set (VAT), plus targeted non-VAT levies (a `make` loader returns VAT only) |
 | `Rules.layer(rules)`, `Rules.layerEffect`, `Rules.make(load)`, `Rules.layerLoader(loader)`, `Rules.cached({ timeToLive })(loader)`, `Rules.with(rules)`, `Rules.none` | Rules |
 | `Catalog.layer(items \| menu)`, `Catalog.make(load)`, `Catalog.layerEffect`, `Catalog.fromPromise(load)`, `Catalog.with(items)`, `Catalog.cached({ timeToLive })(layer)`, `Catalog.invalidate(merchant?)`, `Catalog.Menu` | Catalog |

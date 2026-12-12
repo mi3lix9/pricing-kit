@@ -9,6 +9,9 @@
  *
  * Pipeline: merchandise → item discounts → order discounts (allocated by largest
  * remainder) → item charges → order charges → VAT per bucket → attribution.
+ * With `inclusiveBackOut: "bucket"`, the first three stages run on the gross of VAT-inclusive
+ * lines and one back-out per (category, rate, inclusive levies) bucket turns it into net
+ * before order charges; see `backOut`.
  * Order discounts are document-level allowances: a line's `invoiceNet` excludes
  * them, its `effectiveNet` includes them.
  */
@@ -43,6 +46,7 @@ export const taxKey = (t: Tax): string => `${t.category}:${t.bps}:${t.code ?? ""
 const grossFactor = (n: number): R.Rational => R.make(10000n + BigInt(n), 10000n)
 const minB = (a: bigint, b: bigint): bigint => (a < b ? a : b)
 const maxB = (a: bigint, b: bigint): bigint => (a > b ? a : b)
+const inclusiveLevies = (l: { readonly levies: ReadonlyArray<Levy> }): ReadonlyArray<Levy> => l.levies.filter((x) => x.basis === "inclusive")
 const levyBps = (ls: ReadonlyArray<Levy>, basis?: Levy["basis"]): number =>
   ls.reduce((s, x) => (basis === undefined || x.basis === basis ? s + x.bps : s), 0)
 /** The line's whole tax rate in bps: what a gross-basis amount contains. */
@@ -55,21 +59,50 @@ const sumB = (xs: Iterable<bigint>): bigint => {
 
 const unitsOf = (l: ResolvedLine): R.Rational => R.make(BigInt(l.quantity), R.pow10(l.unit.precision))
 
-const merchandise = (l: ResolvedLine, mode: R.RoundingMode): bigint => {
+const merchandise = (l: ResolvedLine, mode: R.RoundingMode, gross: boolean): bigint => {
   const qtyBase = R.mul(unitsOf(l), R.int(BigInt(l.unit.factor)))
   const perBase = R.int(BigInt(l.per.quantity) * BigInt(l.per.unit.factor))
   const local = R.mul(R.int(l.unitPrice), R.div(qtyBase, perBase))
   const raw = l.fx ? R.mul(local, R.make(l.fx.num, l.fx.den)) : local
   // the price holds its inclusive taxes: VAT when prices include it, plus every inclusive levy, backed out together
-  return R.round(R.div(raw, grossFactor((l.priceIncludesTax ? l.tax.bps : 0) + levyBps(l.levies, "inclusive"))), l.fx?.rounding ?? mode)
+  return R.round(gross ? raw : R.div(raw, grossFactor((l.priceIncludesTax ? l.tax.bps : 0) + levyBps(l.levies, "inclusive"))), l.fx?.rounding ?? mode)
 }
 
-/** Net of a fixed amount: multiplied by the units first, converted from gross second, rounded once. */
+/**
+ * Net of a fixed amount: multiplied by the units first, converted from gross second, rounded once.
+ * `up` is the rate to gross an exclusive amount up by, for a line whose running amounts are gross.
+ */
 const fixedNet = (
-  amount: bigint, basis: "exclusive" | "inclusive", perUnit: boolean, units: R.Rational, rate: number, mode: R.RoundingMode
+  amount: bigint, basis: "exclusive" | "inclusive", perUnit: boolean, units: R.Rational, rate: number, mode: R.RoundingMode, up = 0
 ): bigint => {
   const raw = R.mul(R.int(amount), perUnit ? units : R.one)
-  return R.round(basis === "inclusive" ? R.div(raw, grossFactor(rate)) : raw, mode)
+  return R.round(basis === "inclusive" ? R.div(raw, grossFactor(rate)) : R.mul(raw, grossFactor(up)), mode)
+}
+
+/**
+ * The net of a bucket's gross: the integer net whose net + VAT (+ each inclusive levy, rounded on its own) is closest
+ * to the gross, the lower total on a tie. The seed is the exact quotient rounded half-up; a window around it holds the
+ * answer (one step each side, one more per levy).
+ */
+const backOut = (gross: bigint, vatBps: number, levies: ReadonlyArray<number>, mode: R.RoundingMode): bigint => {
+  const rate = vatBps + levies.reduce((a, b) => a + b, 0)
+  if (rate === 0 || gross <= 0n) return gross
+  const total = (n: bigint): bigint => [vatBps, ...levies].reduce((t, b) => t + R.round(R.mul(R.int(n), bps(b)), mode), n)
+  const seed = R.round(R.div(R.int(gross), grossFactor(rate)), "half-from-zero")
+  const reach = BigInt(1 + levies.length)
+  let best = -1n
+  let bestTotal = 0n
+  for (let n = seed - reach; n <= seed + reach; n++) {
+    if (n < 0n) continue
+    const t = total(n)
+    const gap = t > gross ? t - gross : gross - t
+    const bestGap = bestTotal > gross ? bestTotal - gross : gross - bestTotal
+    if (best < 0n || gap < bestGap || (gap === bestGap && t < bestTotal)) {
+      best = n
+      bestTotal = t
+    }
+  }
+  return best
 }
 
 const clamp = (v: bigint, c: { readonly minNet?: bigint; readonly maxNet?: bigint }): bigint => {
@@ -106,13 +139,23 @@ export const calculate = (o: ResolvedOrder): Calculated => {
   const rp = options.rounding.price
   const rd = options.rounding.discount
   const rt = options.rounding.tax
+  const bucket = options.inclusiveBackOut === "bucket"
+  // a gross-running line keeps VAT-inclusive amounts until the bucket back-out; every other line runs on net
+  const onGross = (l: ResolvedLine): boolean => bucket && l.priceIncludesTax
+  const convRate = (l: ResolvedLine): number => (onGross(l) ? 0 : rateOf(l))
+  const upRate = (l: ResolvedLine): number => (onGross(l) ? rateOf(l) : 0)
+  const grossUp = (l: ResolvedLine, n: bigint, mode: R.RoundingMode): bigint => (onGross(l) ? R.round(R.mul(R.int(n), grossFactor(rateOf(l))), mode) : n)
+  const caps = (s: { readonly l: ResolvedLine }, c: { readonly minNet?: bigint; readonly maxNet?: bigint }, mode: R.RoundingMode) => ({
+    ...(c.minNet === undefined ? {} : { minNet: grossUp(s.l, c.minNet, mode) }),
+    ...(c.maxNet === undefined ? {} : { maxNet: grossUp(s.l, c.maxNet, mode) })
+  })
   const st: Array<State> = [...o.lines]
     .sort((a, b) => byId(a.id, b.id))
-    .map((l) => ({ l, merch: merchandise(l, rp), itemDisc: 0n, orderDisc: 0n, itemCharge: 0n }))
+    .map((l) => ({ l, merch: merchandise(l, rp, onGross(l)), itemDisc: 0n, orderDisc: 0n, itemCharge: 0n }))
   const byLine = new Map(st.map((s) => [s.l.id, s] as const))
 
   // 1. item discounts, in order, each on the running net
-  const lineDiscounts: Array<Applied> = []
+  const rawLineDiscounts: Array<{ id: string; lineId: string; requested: bigint; applied: bigint }> = []
   const rem = new Map<string, bigint>() // net left to discount or charge against, per line
   for (const s of st) {
     let cur = s.merch
@@ -123,22 +166,28 @@ export const calculate = (o: ResolvedOrder): Calculated => {
       else runBase ??= cur
       const raw = d._tag === "Percent"
         ? R.round(R.mul(R.int(runBase ?? cur), bps(d.bps)), rd)
-        : fixedNet(d.amount, d.basis, d.per === "unit", u, rateOf(s.l), rd)
-      const requested = d.maxNet === undefined ? raw : minB(raw, d.maxNet)
+        : fixedNet(d.amount, d.basis, d.per === "unit", u, convRate(s.l), rd, upRate(s.l))
+      const requested = d.maxNet === undefined ? raw : minB(raw, grossUp(s.l, d.maxNet, rd))
       const applied = minB(requested, cur)
       cur -= applied
       s.itemDisc += applied
-      lineDiscounts.push({
-        scope: "line", kind: "discount", id: d.id, lineId: s.l.id, amount: -applied,
-        requestedNet: requested, appliedNet: applied, unappliedNet: requested - applied
-      })
+      rawLineDiscounts.push({ id: d.id, lineId: s.l.id, requested, applied })
     }
     rem.set(s.l.id, cur)
   }
 
   // 2. order discounts, in order, allocated over eligible lines by largest remainder
-  const orderDiscounts: Array<Applied> = []
-  const docDiscounts: Array<{ id: string; tax: Tax; net: bigint }> = []
+  const rawOrderDiscounts: Array<{
+    id: string; requestedAmount: bigint; requestedBasis: "exclusive" | "inclusive"
+    shares: ReadonlyArray<readonly [string, bigint]>; grossShares?: ReadonlyArray<readonly [string, bigint]>
+  }> = []
+  // an exclusive order amount or cap, in the running unit of the lines it reaches (gross for gross-running lines)
+  const upBy = (elig: ReadonlyArray<State>, n: bigint): bigint => {
+    const w = sumB(elig.map((s) => rem.get(s.l.id)!))
+    if (w === 0n || !elig.some((s) => onGross(s.l))) return n
+    const f = R.div(R.sum(elig.map((s) => R.mul(R.int(rem.get(s.l.id)!), onGross(s.l) ? grossFactor(rateOf(s.l)) : R.one))), R.int(w))
+    return R.round(R.mul(R.int(n), f), rd)
+  }
   let addSnap: Map<string, bigint> | undefined // remaining nets when a run of additive discounts began
   for (const d of o.discounts) {
     if (d.stack !== "additive") addSnap = undefined
@@ -153,16 +202,16 @@ export const calculate = (o: ResolvedOrder): Calculated => {
     if (d._tag === "Amount" && d.basis === "inclusive") {
       requestedBasis = "inclusive"
       requestedAmount = d.amount
-      const g = elig.map((s) => ({ id: s.l.id, weight: R.mul(R.int(base.get(s.l.id)!), grossFactor(rateOf(s.l))) }))
+      const g = elig.map((s) => ({ id: s.l.id, weight: R.mul(R.int(base.get(s.l.id)!), grossFactor(convRate(s.l))) }))
       const Wg = R.floor(R.sum(g.map((x) => x.weight)))
       grossShares = allocate(minB(d.amount, Wg), g)
-      for (const [id, gross] of grossShares) {
+      for (const [id, grossShare] of grossShares) {
         const s = byLine.get(id)!
-        shares.push([id, minB(base.get(id)!, R.round(R.div(R.int(gross), grossFactor(rateOf(s.l))), rd))])
+        shares.push([id, minB(base.get(id)!, R.round(R.div(R.int(grossShare), grossFactor(convRate(s.l))), rd))])
       }
     } else {
-      const raw = d._tag === "Percent" ? R.round(R.mul(R.int(addSnap === undefined ? W : sumB(elig.map((s) => addSnap!.get(s.l.id)!))), bps(d.bps)), rd) : d.amount
-      requestedAmount = d.maxNet === undefined ? raw : minB(raw, d.maxNet)
+      const raw = d._tag === "Percent" ? R.round(R.mul(R.int(addSnap === undefined ? W : sumB(elig.map((s) => addSnap!.get(s.l.id)!))), bps(d.bps)), rd) : upBy(elig, d.amount)
+      requestedAmount = d.maxNet === undefined ? raw : minB(raw, upBy(elig, d.maxNet))
       shares.push(...allocate(minB(requestedAmount, W), elig.map((s) => ({ id: s.l.id, weight: R.int(base.get(s.l.id)!) }))))
     }
     for (const [id, net] of shares) {
@@ -170,27 +219,11 @@ export const calculate = (o: ResolvedOrder): Calculated => {
       s.orderDisc += net
       rem.set(id, rem.get(id)! - net)
     }
-    const appliedNet = sumB(shares.map(([, n]) => n))
-    const perBucket = new Map<string, { tax: Tax; net: bigint }>()
-    for (const [id, net] of shares) {
-      const t = byLine.get(id)!.l.tax
-      const k = taxKey(t)
-      perBucket.set(k, { tax: t, net: (perBucket.get(k)?.net ?? 0n) + net })
-    }
-    for (const b of [...perBucket.values()].sort((a, c) => taxOrder(a.tax, c.tax))) docDiscounts.push({ id: d.id, ...b })
-    orderDiscounts.push({
-      scope: "order", kind: "discount", id: d.id, amount: -appliedNet,
-      requestedAmount, requestedBasis, appliedNet,
-      allocations: shares.map(([lineId, net]) => ({ lineId, net })),
-      ...(grossShares ? {
-        grossAllocations: grossShares.map(([lineId, gross]) => ({ lineId, gross })),
-        appliedGross: sumB(grossShares.map(([, g]) => g))
-      } : {})
-    })
+    rawOrderDiscounts.push({ id: d.id, requestedAmount, requestedBasis, shares, ...(grossShares ? { grossShares } : {}) })
   }
 
   // 3. item charges, after discounts so percentage charges see the allocated order discounts
-  const lineCharges: Array<Applied> = []
+  const rawLineCharges: Array<{ id: string; lineId: string; amt: bigint }> = []
   for (const s of st) {
     const u = unitsOf(s.l)
     let prior = 0n
@@ -198,12 +231,84 @@ export const calculate = (o: ResolvedOrder): Calculated => {
       const after = rem.get(s.l.id)!
       const raw = c._tag === "Percent"
         ? R.round(R.mul(R.int(c.of === "beforeDiscounts" ? s.merch : c.of === "afterCharges" ? after + prior : after), bps(c.bps)), rp)
-        : fixedNet(c.amount, c.basis, c.per === "unit", u, rateOf(s.l), rp)
-      const amt = clamp(raw, c)
+        : fixedNet(c.amount, c.basis, c.per === "unit", u, convRate(s.l), rp, upRate(s.l))
+      const amt = clamp(raw, caps(s, c, rp))
       prior += amt
       s.itemCharge += amt
-      lineCharges.push({ scope: "line", kind: "charge", id: c.id, lineId: s.l.id, amount: amt, appliedNet: amt })
+      rawLineCharges.push({ id: c.id, lineId: s.l.id, amt })
     }
+  }
+
+  // 3b. back out: each (category, rate, inclusive levies) bucket of gross-running lines becomes net once, spread by
+  // largest remainder. Every record below is then converted line by line at net / gross; a line's parts are rounded
+  // with their own mode and merchandise takes the remainder, so the parts always add up to the line's net.
+  const netOf = new Map<string, bigint>()
+  const ratio = new Map<string, R.Rational>()
+  const groups = new Map<string, Array<State>>()
+  for (const s of st) {
+    if (!onGross(s.l)) continue
+    const k = [taxKey(s.l.tax), ...inclusiveLevies(s.l).map(levyKey).sort()].join("|")
+    groups.set(k, [...(groups.get(k) ?? []), s])
+  }
+  const running = (s: State): bigint => s.merch - s.itemDisc - s.orderDisc + s.itemCharge
+  for (const g of groups.values()) {
+    const first = g[0]!.l
+    const net = backOut(sumB(g.map(running)), first.tax.bps, inclusiveLevies(first).map((x) => x.bps), rt)
+    for (const [id, n] of allocate(net, g.map((s) => ({ id: s.l.id, weight: R.int(running(s)) })))) {
+      const s = byLine.get(id)!
+      netOf.set(id, n)
+      ratio.set(id, running(s) === 0n ? R.div(R.one, grossFactor(rateOf(s.l))) : R.make(n, running(s)))
+    }
+  }
+  const conv = (id: string, v: bigint, mode: R.RoundingMode): bigint => {
+    const r = ratio.get(id)
+    return r === undefined ? v : R.round(R.mul(R.int(v), r), mode)
+  }
+  for (const s of st) {
+    s.itemDisc = 0n
+    s.orderDisc = 0n
+    s.itemCharge = 0n
+  }
+  const lineDiscounts: Array<Applied> = rawLineDiscounts.map((r) => {
+    const requested = conv(r.lineId, r.requested, rd)
+    const applied = conv(r.lineId, r.applied, rd)
+    byLine.get(r.lineId)!.itemDisc += applied
+    return { scope: "line", kind: "discount", id: r.id, lineId: r.lineId, amount: -applied, requestedNet: requested, appliedNet: applied, unappliedNet: requested - applied }
+  })
+  const lineCharges: Array<Applied> = rawLineCharges.map((r) => {
+    const amt = conv(r.lineId, r.amt, rp)
+    byLine.get(r.lineId)!.itemCharge += amt
+    return { scope: "line", kind: "charge", id: r.id, lineId: r.lineId, amount: amt, appliedNet: amt }
+  })
+  const orderDiscounts: Array<Applied> = []
+  const docDiscounts: Array<{ id: string; tax: Tax; net: bigint }> = []
+  for (const r of rawOrderDiscounts) {
+    const shares = r.shares.map(([id, v]) => [id, conv(id, v, rd)] as const)
+    for (const [id, net] of shares) byLine.get(id)!.orderDisc += net
+    const appliedNet = sumB(shares.map(([, n]) => n))
+    const appliedRun = sumB(r.shares.map(([, n]) => n))
+    const requestedAmount = r.requestedBasis === "inclusive" || appliedRun === 0n ? r.requestedAmount : R.round(R.make(r.requestedAmount * appliedNet, appliedRun), rd)
+    const perBucket = new Map<string, { tax: Tax; net: bigint }>()
+    for (const [id, net] of shares) {
+      const t = byLine.get(id)!.l.tax
+      const k = taxKey(t)
+      perBucket.set(k, { tax: t, net: (perBucket.get(k)?.net ?? 0n) + net })
+    }
+    for (const b of [...perBucket.values()].sort((a, c) => taxOrder(a.tax, c.tax))) docDiscounts.push({ id: r.id, ...b })
+    orderDiscounts.push({
+      scope: "order", kind: "discount", id: r.id, amount: -appliedNet,
+      requestedAmount, requestedBasis: r.requestedBasis, appliedNet,
+      allocations: shares.map(([lineId, net]) => ({ lineId, net })),
+      ...(r.grossShares ? {
+        grossAllocations: r.grossShares.map(([lineId, g]) => ({ lineId, gross: g })),
+        appliedGross: sumB(r.grossShares.map(([, g]) => g))
+      } : {})
+    })
+  }
+  for (const [id, n] of netOf) {
+    const s = byLine.get(id)!
+    s.merch = n + s.itemDisc + s.orderDisc - s.itemCharge
+    rem.set(id, n - s.itemCharge)
   }
 
   const inv = (s: State): bigint => s.merch - s.itemDisc + s.itemCharge

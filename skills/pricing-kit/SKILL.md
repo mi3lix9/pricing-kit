@@ -84,6 +84,7 @@ Per line: `invoiceNet = merchandiseNet − itemDiscountNet + itemChargeNet`; `ef
 |---|---|
 | KSA 15%, prices include VAT | `Preset.Ksa` |
 | Exclusive prices, own tax set | `Preset.ksa({ pricesIncludeTax: false })` or `Taxes.layer([Tax.vat({ bps })])` with `Pricing.layer(...)` |
+| Invoice must match the menu total (back out inclusive prices per bucket, not per line) | `Preset.ksa({ inclusiveBackOut: "bucket" })`: default is `"line"`; any gap still shows in `quote` |
 | No taxes on purpose | `Preset.Generic` or `Taxes.none` |
 | Change one option | `Preset.ksa({ rounding: { tax: "half-even" } })`. Not `Layer.mergeAll(Preset.Ksa, Pricing.layer(...))` (that resets the preset) |
 | 10% off a line / the order | `Discount.percent` in `line.discounts` / `input.discounts` |

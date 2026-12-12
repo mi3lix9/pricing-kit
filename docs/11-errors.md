@@ -224,7 +224,7 @@ Almost always one of three things, and none is a bug.
 
 | Symptom | Cause | What to do |
 |---|---|---|
-| An inclusive price of 28.00 × 2 gives 56.01 | The price is backed out to net, rounded once, and VAT is computed on that net: 56.00 ÷ 1.15 = 48.70, 48.70 × 15% = 7.31 ([Taxes](04-taxes.md#-inclusive-and-exclusive-prices)) | Send `quotedPayable` to catch it, or choose prices that round-trip |
+| An inclusive price of 28.00 × 2 gives 56.01 | The price is backed out to net, rounded once, and VAT is computed on that net: 56.00 ÷ 1.15 = 48.70, 48.70 × 15% = 7.31 ([Taxes](04-taxes.md#-inclusive-and-exclusive-prices)) | Send `quotedPayable` to catch it, choose prices that round-trip, or back out per bucket with `inclusiveBackOut: "bucket"` ([Taxes](04-taxes.md#-backing-out-per-bucket-inclusivebackout)) |
 | The sum of `lineVat` is not `totals.vat` | `lineVat` is each line rounded alone; `totals.vat` is one rounding per bucket ([Taxes](04-taxes.md#-line-vat-vs-attributed-vat)) | Show `attributedVat` on receipts; use the bucket total for the document |
 | `quote.difference` is not 0 | The customer was shown another number than the one priced now | Re-quote and get acceptance. Never auto-fill `payableRounding` to hide it |
 

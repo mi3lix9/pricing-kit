@@ -102,6 +102,51 @@ export const priced = Order.price({
 
 The tax figures never change: only the payable does. `payableRounding` is **on the invoice** as BT-114 ([fatoora-kit integration](15-fatoora.md)). For a cash payment, `cashRounding` (`{ increment: 5n, mode: "down" }`) also reaches 56.00, but stays off the invoice. `quote` never fixes a mismatch silently: with `canCapture: false`, do not charge the quoted amount.
 
+## 🧺 Backing out per bucket: `inclusiveBackOut`
+
+By default each line, charge and discount is backed out on its own (`"line"`), and VAT is computed on the sum. That is exact per line but can miss the menu total by several halalas on a basket. `inclusiveBackOut: "bucket"` backs out the **gross of a whole bucket** once, the way a ZATCA invoice is built:
+
+```ts
+import { Effect } from "effect"
+import { Currency, Order, Preset } from "pricing-kit"
+
+export const priced = Order.price({
+  currency: Currency.SAR,
+  lines: [{ id: "a", quantity: 1, unitPrice: 4500n }, { id: "b", quantity: 1, unitPrice: 600n }, { id: "c", quantity: 1, unitPrice: 700n }]
+}).pipe(Effect.provide(Preset.ksa({ inclusiveBackOut: "bucket" })))
+// taxExclusive 5043n, vat 756n, taxInclusive 5799n (gross 5800n)
+```
+
+Enable it with `Preset.ksa({ inclusiveBackOut: "bucket" })`, `Pricing.layer({ inclusiveBackOut: "bucket" })` or `Pricing.withOptions({ inclusiveBackOut: "bucket" })` for one call. Absent or `"line"` is the default: nothing changes, and neither does any `hash`.
+
+| | `"line"` (default) | `"bucket"` |
+|---|---|---|
+| Back-out | `round(gross ÷ (1 + rate))` per line, charge and discount | once per bucket |
+| VAT | `round(Σ nets × rate)` | `round(bucket net × rate)`: the same, on the bucket net |
+| Line nets | each rounded alone | the bucket net spread over the lines by largest remainder (ties to the lowest id) |
+| Choose it when | prices are exclusive, or each line stands alone | an invoice must match the menu total as closely as ZATCA's rounding allows |
+
+**The rule.** A bucket is the lines that share a (category, rate, exemption code) and the same inclusive levies. Its net is the integer net whose `net + round(net × rate)` is closest to the bucket's gross; on a tie the lower total wins. Zero-rated, exempt and out-of-scope lines (rate 0) keep their gross as net.
+
+| Gross | Per line | Bucket |
+|---|---|---|
+| 1 × 33.00 | net 28.70, VAT 4.31, total 33.01 | net 28.69, VAT 4.30, total **32.99** |
+| 45.00 + 6.00 + 7.00 | net 50.44, VAT 7.57, total 58.01 | net 50.43, VAT 7.56, total **57.99** |
+| 2 × 28.00 | net 48.70, VAT 7.31, total 56.01 | net 48.69, VAT 7.30, total **55.99** |
+
+A gross has no exact net whenever neither candidate lands on it, as in the table. The gap is **never hidden**: `quote` shows it before you capture, and an approved `payableRounding` closes it on the invoice ([Orders](03-orders.md#quote-protection)).
+
+**Discounts and charges** follow the gross until the back-out:
+
+- Item and order discounts and item charges work on the line's gross: percentages take their share of it, `basis: "inclusive"` amounts are subtracted or added as they are, and `basis: "exclusive"` amounts and `maxNet` / `minNet` caps are grossed up by the line's rate.
+- A line's discount, charge and merchandise nets are its share of the bucket net, split in proportion to their gross (`rounding.discount`, `rounding.price`); merchandise takes the remainder, so `merchandiseNet − itemDiscountNet + itemChargeNet = invoiceNet` always holds.
+- **Order charges** are net amounts: they are added to their bucket after the back-out, like document charges. A percentage order charge is a percentage of the net.
+- An order discount takes its share from the lines' gross, then the bucket is backed out. Keep an order discount's `eligible` lines to one price basis: a discount over inclusive and exclusive-priced lines mixes gross and net weights.
+
+**Levies.** VAT and inclusive levies are backed out together (net = gross ÷ (1 + VAT + levies), as above), per bucket of the same levies. Each is rounded on its own bucket, so a levy that spans several VAT buckets can leave a halala of gap: it shows in `quote`, like any other.
+
+Only lines whose price includes VAT are affected. Refunds and splits read the frozen result, so every bucket is conserved exactly as before ([Refunds and splits](08-refunds-and-splits.md)).
+
 ## 🪣 VAT per bucket
 
 VAT is rounded **once per (category, rate) bucket**, on the sum of the bucket's net: lines, minus document allowances of that class, plus document charges of that class.
@@ -201,6 +246,7 @@ Pricing.layer({ pricesIncludeTax: true, timeZone: "Asia/Riyadh", rounding: { tax
 | `pricesIncludeTax` | `false` | Whether a line's `unitPrice` includes tax when the line does not say |
 | `timeZone` | `"UTC"` | IANA zone for rule `hours` |
 | `rounding` | `half-from-zero` ×3 | `price`, `tax`, `discount` modes |
+| `inclusiveBackOut` | `"line"` | `"line"` or `"bucket"`: how an inclusive price is backed out to net ([above](#-backing-out-per-bucket-inclusivebackout)) |
 | `priceOverrides` | none | `{ channels, requireReason }` ([Catalog](06-catalog.md#-price-overrides)) |
 
 | Where | How |
