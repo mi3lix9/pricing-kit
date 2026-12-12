@@ -7,11 +7,26 @@
   "license": "MIT",
   "sideEffects": false,
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
-    "./advanced": { "types": "./dist/advanced.d.ts", "default": "./dist/advanced.js" },
-    "./fatoora": { "types": "./dist/fatoora.d.ts", "default": "./dist/fatoora.js" },
-    "./promise": { "types": "./dist/promise.d.ts", "default": "./dist/promise.js" },
-    "./testing": { "types": "./dist/testing.d.ts", "default": "./dist/testing.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./advanced": {
+      "types": "./dist/advanced.d.ts",
+      "default": "./dist/advanced.js"
+    },
+    "./fatoora": {
+      "types": "./dist/fatoora.d.ts",
+      "default": "./dist/fatoora.js"
+    },
+    "./promise": {
+      "types": "./dist/promise.d.ts",
+      "default": "./dist/promise.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    }
   },
   "files": ["dist", "src", "skills"],
   "scripts": {
@@ -20,11 +35,14 @@
     "test": "vitest run",
     "smoke": "node scripts/smoke-dist.mjs"
   },
-  "peerDependencies": { "effect": "^4.2.1" },
+  "peerDependencies": {
+    "effect": "^4.2.1"
+  },
   "devDependencies": {
     "@effect/vitest": "4.2.1",
     "@types/node": "^26.6.11",
     "effect": "4.2.1",
+    "fast-check": "^4.11.0",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   },
