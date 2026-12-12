@@ -3,9 +3,11 @@
  * input shape, reads policy (`Pricing.Options`, `Taxes`) from the context, runs
  * `Engine.compute` and returns a `Priced`.
  */
-import { Effect, Schema, SchemaIssue } from "effect"
+import { DateTime, Effect, Schema, SchemaIssue } from "effect"
+import * as Catalog from "../Catalog.js"
 import * as Engine from "../Engine.js"
 import { InvalidInput, issue } from "../Errors.js"
+import { resolveCatalog } from "../internal/CatalogResolve.js"
 import * as Pricing from "../Pricing.js"
 import * as Taxes from "../Taxes.js"
 import { Input } from "./Model.js"
@@ -29,8 +31,22 @@ const checkShape = (input: Input) =>
 
 export const price = Effect.fn("Order.price")(function*(input: Input) {
   const options = yield* Pricing.Service
-  const taxes = yield* Taxes.Service
   const checked = yield* checkShape(input)
-  return yield* Effect.fromResult(Engine.compute(checked, { options, taxes }))
+  const at = checked.at ?? (yield* DateTime.now)
+  const who = {
+    ...(checked.merchant === undefined ? {} : { merchant: checked.merchant }),
+    ...(checked.channel === undefined ? {} : { channel: checked.channel }),
+    ...(checked.customer === undefined ? {} : { customer: checked.customer }),
+    at
+  }
+  const ids = [...new Set(checked.lines.flatMap((l) => (l.item === undefined ? [] : [l.item.id])))]
+  const [taxes, items] = yield* Effect.all(
+    [Taxes.resolve(who), Catalog.load({ ...who, ids, currency: checked.currency })],
+    { concurrency: "unbounded" }
+  )
+  const resolved = yield* Effect.fromResult(resolveCatalog(checked, items, options))
+  const cat = resolved.catalog
+  // Orders that touched no catalog fact stay byte-identical to the pure engine's result.
+  const used = cat.provided || Object.keys(cat.lines).length > 0
+  return yield* Effect.fromResult(Engine.compute(resolved.input, { options, taxes, ...(used ? { catalog: cat } : {}) }))
 })
-

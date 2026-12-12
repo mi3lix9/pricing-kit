@@ -12,6 +12,7 @@ import type { Charge } from "./Charge.js"
 import type { Discount } from "./Discount.js"
 import { InvalidInput, issue, type Issue, type PricingError, TaxesNotConfigured, UnitMismatch, type Path } from "./Errors.js"
 import { type Calculated, calculate } from "./internal/Calc.js"
+import type { CatalogFacts } from "./internal/CatalogResolve.js"
 import type { ResolvedLine, ResolvedOrder } from "./internal/Resolved.js"
 import { type Input, Priced } from "./Order/Model.js"
 import type { Options } from "./Pricing.js"
@@ -22,6 +23,8 @@ import * as Unit from "./Unit.js"
 export interface Resolved {
   readonly options: Options
   readonly taxes: State
+  /** Facts the catalog resolver attached to lines; frozen on the result. */
+  readonly catalog?: CatalogFacts
 }
 
 const CATEGORIES = ["S", "Z", "E", "O"]
@@ -99,7 +102,8 @@ const validate = (input: Input): Array<Issue> => {
     ids.add(l.id)
     if (!Number.isSafeInteger(l.quantity)) out.push(issue("count.notInteger", [...p, "quantity"], `Quantity ${l.quantity} is not an integer`, "Quantities are unit steps: 1.25 kg → 1250 with Unit.kg"))
     else if (l.quantity <= 0) out.push(issue("count.notPositive", [...p, "quantity"], `Quantity ${l.quantity} must be above 0`, "Remove the line instead of selling zero or negative"))
-    if (typeof l.unitPrice !== "bigint") out.push(issue("amount.notBigint", [...p, "unitPrice"], "Money must be a bigint of minor units", "Write 2850n for 28.50 SAR"))
+    if (l.unitPrice === undefined) out.push(issue("price.required", [...p, "unitPrice"], "A line without a catalog price needs a unit price", "Set unitPrice: 2850n, or sell a catalog item"))
+    else if (typeof l.unitPrice !== "bigint") out.push(issue("amount.notBigint", [...p, "unitPrice"], "Money must be a bigint of minor units", "Write 2850n for 28.50 SAR"))
     else if (l.unitPrice < 0n) out.push(issue("price.negative", [...p, "unitPrice"], "Unit price is negative", "Use a Discount for money off"))
     if (l.per !== undefined) {
       if (!Number.isSafeInteger(l.per.quantity)) out.push(issue("count.notInteger", [...p, "per", "quantity"], "Price base is not an integer", "Use whole units, e.g. 100"))
@@ -142,7 +146,7 @@ const resolve = (input: Input, resolved: Resolved): ResolvedOrder => {
     return {
       id: l.id,
       ...(l.name === undefined ? {} : { name: l.name }),
-      quantity: l.quantity, unit, unitPrice: l.unitPrice,
+      quantity: l.quantity, unit, unitPrice: l.unitPrice ?? 0n, // validate() guarantees a price
       per: { quantity: l.per?.quantity ?? 1, unit: l.per?.unit ?? unit },
       tax: l.tax ?? fallback,
       priceIncludesTax: l.priceIncludesTax ?? resolved.options.pricesIncludeTax,
@@ -187,11 +191,19 @@ export const compute = (input: Input, resolved: Resolved): Result.Result<Priced,
     late.push(issue("prepaid.exceedsTotal", ["prepaid"], "Prepaid amount is more than the invoice total", "Prepay at most the tax-inclusive total"))
   }
   if (late.length > 0) return Result.fail(new InvalidInput({ issues: late }))
-  const policy = { options: resolved.options, source: { taxes: order.taxSource } }
+  const cat = resolved.catalog
+  const policy = {
+    options: resolved.options,
+    source: {
+      taxes: order.taxSource,
+      ...(cat === undefined ? {} : { catalog: { provided: cat.provided, versions: cat.versions } })
+    }
+  }
   const body = {
     currency: order.currency,
     ...(order.merchant === undefined ? {} : { merchant: order.merchant }),
-    lines: calc.lines, documentDiscounts: calc.documentDiscounts, documentCharges: calc.documentCharges,
+    lines: cat === undefined ? calc.lines : calc.lines.map((l) => ({ ...l, ...cat.lines[l.id] })),
+    documentDiscounts: calc.documentDiscounts, documentCharges: calc.documentCharges,
     taxes: calc.taxes, adjustments: calc.adjustments, totals: calc.totals,
     ...(calc.quote === undefined ? {} : { quote: calc.quote }),
     policy
