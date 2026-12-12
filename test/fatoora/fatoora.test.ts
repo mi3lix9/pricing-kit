@@ -140,20 +140,21 @@ describe("Fatoora.creditNote", () => {
     expect(Fatoora.totals(out).taxExclusive).toBe(Money.toDecimal(refund.netAmounts.net, Currency.SAR))
   })
 
-  it("fails TotalsMismatch when a refund's per-line VAT is not what one invoice rounds to", () => {
-    // two lines of 0.03 net: 0.45 → 0 each (refund.standaloneVat 0.00), but one S bucket of 0.06 × 15% = 0.009 → 0.01
+  it("rounds a credit note's VAT once per category, like the invoice", () => {
+    // two lines of 0.03 net: 0.0045 VAT each would round to 0, but one S bucket of 0.06 × 15% = 0.009 rounds to 0.01
     const tiny = Effect.runSync(Order.price({ currency: Currency.SAR, lines: [
       { id: "a", name: "A", quantity: 1, unitPrice: 3n }, { id: "b", name: "B", quantity: 1, unitPrice: 3n }
     ] }).pipe(Effect.provide(policy)))
     const refund = Effect.runSync(Order.refund(tiny, { lines: [{ id: "a", quantity: 1 }, { id: "b", quantity: 1 }] }))
-    expect(refund.standaloneVat).toBe(0n)
-    const e = Effect.runSync(Fatoora.creditNote(refund, { ...note, priced: tiny }).pipe(Effect.flip))
+    expect(refund.standaloneVat).toBe(tiny.totals.vat)
+    expect(Fatoora.totals(Effect.runSync(Fatoora.creditNote(refund, { ...note, priced: tiny }))).vat).toBe("0.01")
+  })
+
+  it("fails TotalsMismatch when the refund's totals are not what the credit note computes", () => {
+    const refund = Effect.runSync(Order.refund(priced, { lines: [{ id: "l1", quantity: 1 }] }))
+    const tampered = new Order.Refund({ ...refund, standaloneVat: refund.standaloneVat + 1n })
+    const e = Effect.runSync(Fatoora.creditNote(tampered, note).pipe(Effect.flip))
     expect(e).toMatchObject({ _tag: "TotalsMismatch" })
-    expect((e as { mismatches: ReadonlyArray<unknown> }).mismatches).toEqual([
-      { field: "vat", expected: "0.00", computed: "0.01" },
-      { field: "taxInclusive", expected: "0.06", computed: "0.07" },
-      { field: "payable", expected: "0.06", computed: "0.07" }
-    ])
   })
 
   it("rejects a refund of another order", () => {

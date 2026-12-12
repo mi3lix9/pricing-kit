@@ -42,7 +42,7 @@ export class Refund extends Schema.Class<Refund>("@pricing-kit/Order/Refund")({
   returnAmounts: Schema.Struct({ goods: Minor, fees: Minor, total: Minor }),
   /** The ledger side: taxable net reversed (fees included), its VAT, the discount shares unwound, the fee net. */
   netAmounts: Schema.Struct({ net: Minor, vat: Minor, discounts: Minor, fees: Minor }),
-  /** The VAT an independent credit note for just this refund's net would carry. */
+  /** The VAT an independent credit note for just this refund's net would carry (rounded once per category and rate). */
   standaloneVat: Minor,
   /** Everything refunded so far, this refund included. `overReversal` is how far separate credit notes would pass the original VAT. */
   cumulative: Schema.Struct({
@@ -186,10 +186,15 @@ const compute = (p: Priced, req: RefundRequest): Result.Result<Refund, PricingEr
   const discounts = sum(lines.map((l) => l.z.disc))
   const goods = sum(lines.map((l) => gross(l.z)))
   const feeGross = sum(fees.map((f) => gross(f.z)))
-  const standaloneVat = sum([
-    ...lines.map((l) => scale(l.z.net, BigInt(p.lines.find((x) => x.id === l.id)!.tax.bps), 10000n, rt)),
-    ...fees.map((f) => scale(f.z.net, BigInt(p.documentCharges[f.index]!.tax.bps), 10000n, rt))
-  ])
+  // like any invoice, a credit note rounds VAT once per (category, rate) bucket, never per line
+  const buckets = new Map<string, { net: bigint; bps: number }>()
+  const add = (tax: { readonly category: string; readonly bps: number }, n: bigint) => {
+    const k = `${tax.category}:${tax.bps}`
+    buckets.set(k, { net: (buckets.get(k)?.net ?? 0n) + n, bps: tax.bps })
+  }
+  for (const l of lines) add(p.lines.find((x) => x.id === l.id)!.tax, l.z.net)
+  for (const f of fees) add(p.documentCharges[f.index]!.tax, f.z.net)
+  const standaloneVat = sum([...buckets.values()].map((b) => scale(b.net, BigInt(b.bps), 10000n, rt)))
 
   const before = {
     net: sum(previous.map((r) => r.netAmounts.net)), vat: sum(previous.map((r) => r.netAmounts.vat)),

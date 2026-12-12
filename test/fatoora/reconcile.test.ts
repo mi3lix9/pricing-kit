@@ -118,15 +118,9 @@ describe.skipIf(!present)("fatoora-kit reconciliation of credit notes over the g
     const count = (s: Outcome["status"]) => outcomes.filter((o) => o.status === s).length
     console.log(`fatoora credit notes: ${count("match")} matched, ${count("not expressible")} not expressible, ${count("mismatch")} mismatched of ${outcomes.length}`)
     for (const o of outcomes) if (o.status !== "match") console.log(`  ${o.id} ${o.status}: ${"why" in o ? o.why : o.detail}`)
-    // Known divergence, reported rather than bent: `Refund.standaloneVat` adds up per-line rounded VAT, fatoora-kit
-    // rounds once per category and rate (XML standard §10), so they differ by 1 halala when lines carry half-halalas.
-    // The adapter catches every one of them as `TotalsMismatch`. If either side changes, this list must too.
-    expect(outcomes.filter((o) => o.status === "mismatch").map((o) => o.id)).toEqual(KNOWN_VAT_DIVERGENCE)
+    // A credit note rounds VAT once per category and rate, like fatoora-kit (XML standard §10): no case may differ.
+    expect(outcomes.filter((o) => o.status === "mismatch").map((o) => o.id)).toEqual([])
     expect(outcomes.filter((o) => o.status === "not expressible").map((o) => o.id)).toEqual(["C-21 flat half"])
   }, 120_000)
 })
 
-const KNOWN_VAT_DIVERGENCE = [
-  "O-15 flat half", "R-02 full", "R-03 full", "R-04 full", "R-04 flat half", "R-11 flat half", "R-13 flat half",
-  "R-18 full", "R-18 flat half", "X-01 full", "X-01 flat half", "X-02 full", "X-02 flat half", "P-04 full", "P-04 flat half"
-]
