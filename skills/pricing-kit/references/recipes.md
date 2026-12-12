@@ -9,6 +9,16 @@ const priced = yield* Order.price({ currency: Currency.SAR, lines: [{ id: "a", q
 // Preset.Ksa: taxExclusive 8696n, vat 1304n, taxInclusive 10000n
 ```
 
+## Inclusive price, backed out per bucket
+
+```ts
+Order.price(input).pipe(Effect.provide(Preset.ksa({ inclusiveBackOut: "bucket" })))
+// 45.00 + 6.00 + 7.00: taxExclusive 5043n, vat 756n, taxInclusive 5799n (gross 5800n; `quote` shows the 1n gap)
+// default "line": the sum of per-line nets gives vat 757n
+```
+
+Use it when the invoice must match the menu total as closely as ZATCA rounding allows; the gap is never hidden. Default stays `"line"`.
+
 ## Exclusive prices
 
 ```ts

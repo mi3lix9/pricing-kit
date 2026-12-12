@@ -26,6 +26,12 @@ export const Options = Schema.Struct({
   /** Whether a line's `unitPrice` includes tax when the line does not say. */
   pricesIncludeTax: Schema.Boolean,
   rounding: Rounding,
+  /**
+   * How a price that includes VAT is backed out to net. Absent = `"line"`: each line, charge and discount on its own,
+   * then VAT on the sum. `"bucket"`: the gross of each (category, rate) bucket is backed out once, to the 2-decimal net
+   * whose net + VAT lands closest to it, then spread over the bucket's lines by largest remainder (the ZATCA invoice way).
+   */
+  inclusiveBackOut: Schema.optionalKey(Schema.Literals(["line", "bucket"])),
   /** Channels where a line may carry `priceOverride`; absent = none. `requireReason` demands a reason. */
   priceOverrides: Schema.optionalKey(Schema.Struct({ channels: Schema.Array(Schema.String), requireReason: Schema.Boolean }))
 })
@@ -42,18 +48,23 @@ export type Patch = {
   readonly timeZone?: string
   readonly pricesIncludeTax?: boolean
   readonly rounding?: Partial<Options["rounding"]>
+  readonly inclusiveBackOut?: "line" | "bucket"
   readonly priceOverrides?: NonNullable<Options["priceOverrides"]>
 }
 
 /** One deep merge, validated: patching `rounding.tax` keeps `rounding.price`. */
-export const merge = (base: Options, patch: Patch): Options =>
-  Schema.decodeUnknownSync(Options)({
-    ...base,
+export const merge = (base: Options, patch: Patch): Options => {
+  const { inclusiveBackOut: baseBackOut, ...rest } = base
+  const backOut = patch.inclusiveBackOut ?? baseBackOut
+  return Schema.decodeUnknownSync(Options)({
+    ...rest,
+    ...(backOut === undefined || backOut === "line" ? {} : { inclusiveBackOut: backOut }),
     ...(patch.timeZone === undefined ? {} : { timeZone: patch.timeZone }),
     ...(patch.pricesIncludeTax === undefined ? {} : { pricesIncludeTax: patch.pricesIncludeTax }),
     ...(patch.priceOverrides === undefined ? {} : { priceOverrides: patch.priceOverrides }),
     rounding: { ...base.rounding, ...patch.rounding }
   })
+}
 
 export const Service = Context.Reference<Options>("@pricing-kit/Pricing/Options", { defaultValue: () => defaults })
 

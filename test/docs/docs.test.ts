@@ -16,6 +16,22 @@ import { PricingTest } from "../../src/testing.js"
 const run = <A, E>(effect: Effect.Effect<A, E, never>) => Effect.runPromise(effect)
 const fail = <A, E>(effect: Effect.Effect<A, E, never>) => Effect.runPromise(Effect.flip(effect))
 
+describe("taxes: backing out per bucket", () => {
+  const lines = [{ id: "a", quantity: 1, unitPrice: 4500n }, { id: "b", quantity: 1, unitPrice: 600n }, { id: "c", quantity: 1, unitPrice: 700n }]
+
+  it("inclusiveBackOut: bucket on the KSA preset, against the per-line default", async () => {
+    const priced = await run(Order.price({ currency: Currency.SAR, lines, quotedPayable: 5800n }).pipe(Effect.provide(Preset.ksa({ inclusiveBackOut: "bucket" }))))
+    expect(priced.totals).toMatchObject({ taxExclusive: 5043n, vat: 756n, taxInclusive: 5799n })
+    expect(priced.quote?.difference).toBe(-1n)
+    const perLine = await run(Order.price({ currency: Currency.SAR, lines }).pipe(Effect.provide(Preset.Ksa)))
+    expect(perLine.totals).toMatchObject({ taxExclusive: 5044n, vat: 757n, taxInclusive: 5801n })
+    const one = await run(Order.price({ currency: Currency.SAR, lines: [{ id: "a", quantity: 1, unitPrice: 3300n }] }).pipe(Effect.provide(Preset.ksa({ inclusiveBackOut: "bucket" }))))
+    expect(one.totals).toMatchObject({ taxExclusive: 2869n, vat: 430n, taxInclusive: 3299n })
+    const two = await run(Order.price({ currency: Currency.SAR, lines: [{ id: "a", quantity: 2, unitPrice: 2800n }] }).pipe(Effect.provide(Preset.ksa({ inclusiveBackOut: "bucket" }))))
+    expect(two.totals).toMatchObject({ taxExclusive: 4869n, vat: 730n, taxInclusive: 5599n })
+  })
+})
+
 describe("README and getting started", () => {
   it("quick start: a restaurant order on the KSA preset", async () => {
     const lunch = Discount.percent({ id: "lunch", bps: 1000 })
