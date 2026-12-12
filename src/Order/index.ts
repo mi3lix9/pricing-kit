@@ -23,9 +23,21 @@ export * from "./Split.js"
 
 const format = SchemaIssue.makeFormatterStandardSchemaV1()
 
+/**
+ * An optional field set to `undefined` (common in JavaScript and without `exactOptionalPropertyTypes`)
+ * means "absent": drop such keys from plain objects, at any depth, before the shape check.
+ */
+const dropUndefined = (v: unknown): unknown => {
+  if (Array.isArray(v)) return v.map(dropUndefined)
+  if (v === null || typeof v !== "object") return v
+  const proto = Object.getPrototypeOf(v)
+  if (proto !== Object.prototype && proto !== null) return v
+  return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => [k, dropUndefined(x)]))
+}
+
 /** Every shape problem of `input`, as `InvalidInput` issues (`input.invalid`). */
 const checkShape = (input: Input) =>
-  Schema.decodeUnknownEffect(Schema.toType(Input))(input).pipe(
+  Schema.decodeUnknownEffect(Schema.toType(Input))(dropUndefined(input)).pipe(
     Effect.mapError((e) =>
       new InvalidInput({
         issues: format(e.issue).issues.map((i) =>

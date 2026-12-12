@@ -146,7 +146,8 @@ const priced = (m: bigint, steps: number, precision: number): { readonly quantit
 }
 
 const document = (o: Options) => {
-  const { rate: _rate, reasonCodes: _codes, ...rest } = o
+  // `priced` (credit notes) is ours, not part of the invoice input
+  const { rate: _rate, reasonCodes: _codes, priced: _priced, ...rest } = o as Options & { readonly priced?: unknown }
   return Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)) as Omit<Input, "lines">
 }
 

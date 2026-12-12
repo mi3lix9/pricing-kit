@@ -119,6 +119,8 @@ describe("Fatoora.creditNote", () => {
     const refund = Effect.runSync(Order.refund(priced, { lines: [{ id: "l1", quantity: 1 }] }))
     const out = Effect.runSync(Fatoora.creditNote(refund, note))
     expect(out).toMatchObject({ type: "credit-note", number: "CN-1", original, reason: "Returned" })
+    expect("priced" in out).toBe(false) // the input is plain JSON for fatoora-kit
+    expect(() => JSON.stringify(out)).not.toThrow()
     expect(out.lines).toEqual([{
       id: "l1", name: "Burger", quantity: "1", unitPrice: "28.00", unitCode: "H87", vat: { category: "S", rate: "15" },
       discount: { amount: "5.32", reason: "staff", reasonCode: "95" }

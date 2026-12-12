@@ -35,6 +35,12 @@ describe("pricing-kit/promise", () => {
     expect(parts.shares.reduce((s, p) => s + p.amount, 0n)).toBe(priced.totals.payable)
   })
 
+  it("rejects with an Error after dispose", async () => {
+    const pricing = PricingClient.make({ layer: Preset.Ksa })
+    await pricing.dispose()
+    await expect(pricing.price(input)).rejects.toThrow("PricingClient is disposed")
+  })
+
   it("builds the runtime lazily and only once", async () => {
     const { state, layer } = counted()
     const pricing = PricingClient.make({ layer })

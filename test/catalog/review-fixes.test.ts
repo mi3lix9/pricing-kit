@@ -60,3 +60,15 @@ describe("Rules.cached", () => {
       expect(calls).toBe(1)
     }))
 })
+
+describe("explicit undefined", () => {
+  it.effect("an optional field set to undefined means absent", () =>
+    Effect.gen(function*() {
+      const input = {
+        currency: Currency.SAR, merchant: undefined, channel: undefined, prepaid: undefined, tip: undefined,
+        lines: [{ id: "l1", name: "Tea", quantity: 1, unitPrice: 500n, discounts: undefined, item: undefined }]
+      } as unknown as Order.Input
+      const p = yield* run(Order.price(input))
+      expect(p.totals.payable).toBe(575n)
+    }))
+})

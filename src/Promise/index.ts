@@ -50,12 +50,14 @@ export interface Options {
 
 const make = (options: Options): PricingClient => {
   const runtime = ManagedRuntime.make(options.layer)
+  let disposed: Promise<void> | undefined
 
   const twin = <P extends ReadonlyArray<unknown>, A>(
     [operation, arity]: readonly [(...args: P) => Effect.Effect<A, any, Services>, number]
   ) =>
   async (...all: [...P, options?: CallOptions]): Promise<A> => {
     const { signal } = (all[arity] ?? {}) as CallOptions
+    if (disposed !== undefined) throw new Error("PricingClient is disposed: make a new client")
     signal?.throwIfAborted() // a synchronous pricing run would finish before the fiber saw the abort
     const exit = await runtime.runPromiseExit(operation(...(all.slice(0, arity) as unknown as P)), { signal })
     if (exit._tag === "Success") return exit.value
@@ -64,7 +66,6 @@ const make = (options: Options): PricingClient => {
     throw failure._tag === "Some" ? failure.value : Cause.squash(exit.cause)
   }
 
-  let disposed: Promise<void> | undefined
   const dispose = () => (disposed ??= runtime.dispose())
 
   return {
