@@ -4,6 +4,7 @@
  * `Taxes` fails `TaxesNotConfigured`. Waive it on purpose with `Taxes.none`.
  */
 import { Cache, Context, DateTime, Duration, Effect, Layer, Option } from "effect"
+import type { SourceUnavailable } from "./Errors.js"
 import type { Tax } from "./Tax.js"
 
 export type State =
@@ -34,7 +35,8 @@ export interface Query {
   readonly customer?: { readonly id?: string; readonly groups?: ReadonlyArray<string> }
   readonly at: DateTime.Utc
 }
-export type Load = (q: Query) => Effect.Effect<ReadonlyArray<Tax>>
+/** A failure the loader cannot recover from is `SourceUnavailable({ source: "taxes" })`. */
+export type Load = (q: Query) => Effect.Effect<ReadonlyArray<Tax>, SourceUnavailable>
 
 /** The per-order loader set by `Taxes.make`. It is read only while `Service` is `unconfigured`. */
 export const Loader = Context.Reference<Load | undefined>("@pricing-kit/Taxes/Loader", { defaultValue: () => undefined })

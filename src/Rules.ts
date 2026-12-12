@@ -11,6 +11,7 @@
  * ```
  */
 import { Cache, Context, type DateTime, type Duration, Effect, Layer } from "effect"
+import type { SourceUnavailable } from "./Errors.js"
 import type { Rule } from "./RuleRef.js"
 
 export type { Rule }
@@ -23,10 +24,10 @@ export interface Query {
   readonly at: DateTime.Utc
 }
 
-/** Loads the rules for one order. Handle your own failures (retry, `Effect.orDie`): a loader has no error channel. */
+/** Loads the rules for one order. A failure it cannot recover from is `SourceUnavailable({ source: "rules" })`. */
 export interface Loader {
   readonly _tag: "loader"
-  readonly load: (q: Query) => Effect.Effect<ReadonlyArray<Rule>>
+  readonly load: (q: Query) => Effect.Effect<ReadonlyArray<Rule>, SourceUnavailable>
 }
 
 export type State =
@@ -62,7 +63,7 @@ export const cached = (options: { readonly timeToLive: Duration.Input; readonly 
   (self: Loader): Effect.Effect<Loader> =>
     Effect.gen(function*() {
       const pending = new Map<string, Query>()
-      const cache = yield* Cache.make<string, ReadonlyArray<Rule>>({
+      const cache = yield* Cache.make<string, ReadonlyArray<Rule>, SourceUnavailable>({
         capacity: options.capacity ?? 1000,
         timeToLive: options.timeToLive,
         lookup: (key) => self.load(pending.get(key)!)

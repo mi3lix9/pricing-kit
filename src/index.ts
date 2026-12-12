@@ -43,6 +43,6 @@ export * as Rules from "./Rules.js"
 export * as Tax from "./Tax.js"
 export * as Taxes from "./Taxes.js"
 export * as Unit from "./Unit.js"
-export { CatalogUnavailable, FxRateMissing, InvalidInput, isPricingError, Issue, PricingError, RefundExceeded, RuleConflict, TaxesNotConfigured, UnitMismatch } from "./Errors.js"
+export { CatalogUnavailable, FxRateMissing, InvalidInput, isPricingError, Issue, PricingError, RefundExceeded, RuleConflict, SourceUnavailable, TaxesNotConfigured, UnitMismatch } from "./Errors.js"
 
 export const version = "0.0.0"

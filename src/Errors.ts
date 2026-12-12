@@ -77,6 +77,23 @@ export class CatalogUnavailable extends Schema.TaggedError<CatalogUnavailable>()
   }
 }
 
+/**
+ * A loader you provided (`Rules.make`, `Taxes.make`, `FxRates`, a catalog source) could not answer. Fail with
+ * it from your loader instead of dying: the order was not priced, and a caller can retry. A catalog source
+ * can also fail `CatalogUnavailable`.
+ */
+export class SourceUnavailable extends Schema.TaggedError<SourceUnavailable>()("SourceUnavailable", {
+  source: Schema.Literals(["rules", "taxes", "catalog", "fx"]),
+  cause: Schema.optionalKey(Schema.Defect())
+}) {
+  override get message() {
+    return `The ${this.source} source is unavailable`
+  }
+  get fix() {
+    return `Check the ${this.source} source (database, network) and retry; the order was not priced`
+  }
+}
+
 /** Two rules that cannot combine have the same priority and apply to the same line. */
 export class RuleConflict extends Schema.TaggedError<RuleConflict>()("RuleConflict", {
   rules: Schema.Array(Schema.String),
@@ -119,6 +136,6 @@ export class RefundExceeded extends Schema.TaggedError<RefundExceeded>()("Refund
   }
 }
 
-export const PricingError = Schema.Union([InvalidInput, TaxesNotConfigured, UnitMismatch, CatalogUnavailable, RuleConflict, FxRateMissing, RefundExceeded])
+export const PricingError = Schema.Union([InvalidInput, TaxesNotConfigured, UnitMismatch, CatalogUnavailable, SourceUnavailable, RuleConflict, FxRateMissing, RefundExceeded])
 export type PricingError = typeof PricingError.Type
 export const isPricingError = Schema.is(PricingError)

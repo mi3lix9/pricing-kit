@@ -5,6 +5,7 @@
  */
 import { Context, Effect } from "effect"
 import type { Currency } from "./Currency.js"
+import type { SourceUnavailable } from "./Errors.js"
 import type { RoundingMode } from "./Pricing.js"
 
 /**
@@ -23,8 +24,8 @@ export interface Rate {
 }
 
 export interface Source {
-  /** The rate to convert `from` into `to`; `undefined` when there is none. Asked once per pair per order. */
-  readonly rate: (from: Currency, to: Currency) => Effect.Effect<Rate | undefined>
+  /** The rate to convert `from` into `to`; `undefined` when there is none. Asked once per pair per order. Fails `SourceUnavailable({ source: "fx" })` when the source is down. */
+  readonly rate: (from: Currency, to: Currency) => Effect.Effect<Rate | undefined, SourceUnavailable>
 }
 
 export const Service = Context.Reference<Source>("@pricing-kit/FxRates", {
