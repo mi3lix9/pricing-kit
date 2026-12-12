@@ -8,22 +8,32 @@
   "sideEffects": false,
   "exports": {
     ".": {
+      "mi3lix9:source": "./src/index.ts",
+      "bun": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
     "./advanced": {
+      "mi3lix9:source": "./src/advanced.ts",
+      "bun": "./src/advanced.ts",
       "types": "./dist/advanced.d.ts",
       "default": "./dist/advanced.js"
     },
     "./fatoora": {
+      "mi3lix9:source": "./src/fatoora.ts",
+      "bun": "./src/fatoora.ts",
       "types": "./dist/fatoora.d.ts",
       "default": "./dist/fatoora.js"
     },
     "./promise": {
+      "mi3lix9:source": "./src/promise.ts",
+      "bun": "./src/promise.ts",
       "types": "./dist/promise.d.ts",
       "default": "./dist/promise.js"
     },
     "./testing": {
+      "mi3lix9:source": "./src/testing.ts",
+      "bun": "./src/testing.ts",
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
     }
