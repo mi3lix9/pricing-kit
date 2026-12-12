@@ -1,0 +1,32 @@
+{
+  "name": "pricing-kit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Exact order pricing for TypeScript: lines, modifiers, units, discounts, charges, inclusive and exclusive taxes, rules, catalogs, multi-currency, refunds and splits. Integer money, no floating point. Works with Effect or plain Promises.",
+  "license": "MIT",
+  "sideEffects": false,
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./advanced": { "types": "./dist/advanced.d.ts", "default": "./dist/advanced.js" },
+    "./fatoora": { "types": "./dist/fatoora.d.ts", "default": "./dist/fatoora.js" },
+    "./promise": { "types": "./dist/promise.d.ts", "default": "./dist/promise.js" },
+    "./testing": { "types": "./dist/testing.d.ts", "default": "./dist/testing.js" }
+  },
+  "files": ["dist", "src", "skills"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "test": "vitest run",
+    "smoke": "node scripts/smoke-dist.mjs"
+  },
+  "peerDependencies": { "effect": "^4.2.1" },
+  "devDependencies": {
+    "@effect/vitest": "4.2.1",
+    "@types/node": "^26.6.11",
+    "effect": "4.2.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  },
+  "keywords": ["pricing", "pos", "checkout", "order", "discount", "vat", "tax", "zatca", "money", "bigint", "effect"]
+}
