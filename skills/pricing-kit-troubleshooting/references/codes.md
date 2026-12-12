@@ -55,6 +55,7 @@ All issues are reported together: fix the whole list, then retry.
 | `adjustment.unknownLine`, `adjustment.duplicateLine` | `eligible` names an unknown line, or lists one twice | Ids of lines on this order, once each |
 | `charge.baseUnknown` | A bad `of` | `afterDiscounts`, `beforeDiscounts`, `afterCharges`; `afterItemCharges` on order charges only |
 | `charge.taxMissing` | An order charge with no `tax` | `Tax.vat(...)`, `Tax.exempt()`, ... or `"proportional"` |
+| `charge.proportionalNoBase` | A `"proportional"` order charge on lines worth nothing | Set an explicit `tax` on the charge |
 | `charge.inclusiveProportional` | A gross amount with `"proportional"` | `basis: "exclusive"` or one tax class |
 
 ## Settlement
@@ -87,6 +88,7 @@ All issues are reported together: fix the whole list, then retry.
 | `price.overrideNotAllowed` | Override on a channel not allowed, with no channel, or without a reason | `Pricing.Options.priceOverrides.channels`, `reason` |
 | `modifier.unknown` | The option is not on the item (the message suggests one) | An option id, or an ad hoc `{ name, unitPrice }` |
 | `modifier.count` | Outside the list's `min`/`max` | Select within the bounds |
+| `modifier.duplicate` | An ad hoc modifier id used twice, or equal to a catalog option id | Unique ids; one entry per option with its total quantity |
 | `CatalogUnavailable` (tag) | `failed`: lookup error. `invalid`: a row does not decode | Retry; fix the row (`id` says which) |
 
 ## Rules

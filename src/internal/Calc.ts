@@ -29,6 +29,8 @@ export interface Calculated {
     taxInclusive: bigint; prepaid: bigint; payableRounding: bigint; cashRounding: bigint; tip: bigint; payable: bigint
   }
   readonly quote?: { quotedPayable: bigint; difference: bigint; canCapture: boolean }
+  /** Proportional order charges with a nonzero net but no eligible line value to take their tax classes from. */
+  readonly unapportioned: ReadonlyArray<string>
 }
 
 const bps = (n: number): R.Rational => R.make(BigInt(n), 10000n)
@@ -199,6 +201,7 @@ export const calculate = (o: ResolvedOrder): Calculated => {
 
   // 4. order charges, in order; percentage bases per `of`, never including themselves
   const docCharges: Array<{ id: string; tax: Tax; net: bigint }> = []
+  const unapportioned: Array<string> = []
   let priorOrder = 0n
   for (const c of o.charges) {
     const elig = st.filter((s) => c.eligible === undefined || c.eligible.includes(s.l.id))
@@ -217,12 +220,17 @@ export const calculate = (o: ResolvedOrder): Calculated => {
     net = clamp(net, c)
     priorOrder += net
     if (c.tax === "proportional" || c.tax === undefined) {
+      // the charge follows the tax classes of the lines it is for (its eligible lines), weighted by their value
       const weights = new Map<string, { tax: Tax; w: bigint }>()
-      for (const s of st) {
+      for (const s of elig) {
         const k = `${s.l.tax.category}:${s.l.tax.bps}`
         weights.set(k, { tax: s.l.tax, w: (weights.get(k)?.w ?? 0n) + eff(s) })
       }
-      const buckets = [...weights.entries()].sort((a, b) => taxOrder(a[1].tax, b[1].tax))
+      const buckets = [...weights.entries()].filter(([, v]) => v.w > 0n).sort((a, b) => taxOrder(a[1].tax, b[1].tax))
+      if (buckets.length === 0) {
+        if (net !== 0n) unapportioned.push(c.id) // never drop a fee silently
+        continue
+      }
       const split = allocate(net, buckets.map(([k, v]) => ({ id: k, weight: R.int(v.w) })))
       for (const [k, v] of buckets) docCharges.push({ id: c.id, tax: v.tax, net: split.find(([id]) => id === k)![1] })
     } else {
@@ -287,6 +295,7 @@ export const calculate = (o: ResolvedOrder): Calculated => {
   const payable = before + cashRounding + tip
 
   return {
+    unapportioned,
     lines,
     documentDiscounts: docDiscounts,
     documentCharges: docCharges.map((c, i) => ({ ...c, attributedVat: chargeAttr.get(i) ?? 0n })),

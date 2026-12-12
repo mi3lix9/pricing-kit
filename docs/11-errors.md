@@ -159,6 +159,7 @@ Every `InvalidInput` issue has a stable `code`. Codes are grouped by what you ch
 | `adjustment.duplicateLine` | `eligible` lists a line twice | List each once |
 | `charge.baseUnknown` | A bad `of` (or `afterItemCharges` on a line charge) | Use a base from the table in [Orders](03-orders.md#-charges) |
 | `charge.taxMissing` | An order charge without `tax` | `Tax.vat(...)`, `Tax.exempt()`, ... or `"proportional"` |
+| `charge.proportionalNoBase` | A `"proportional"` order charge whose eligible lines are worth nothing (free items, 100% discount, empty preview): there is no tax class to give it | Give the charge an explicit `tax`, or leave it off the order |
 | `charge.inclusiveProportional` | A gross amount with `tax: "proportional"` | Use `basis: "exclusive"` or one tax class |
 
 ### Settlement
@@ -189,6 +190,7 @@ Every `InvalidInput` issue has a stable `code`. Codes are grouped by what you ch
 | `price.overrideNotAllowed` | An override on a channel that is not allowed, without a channel, or without a reason | Allow the channel in `Pricing.Options.priceOverrides.channels`, or set `reason` |
 | `modifier.unknown` | The option is not on the item | Use an option id from the item's modifier lists, or an ad hoc `{ name, unitPrice }` |
 | `modifier.count` | The selection is outside the list's `min`/`max` | Select a quantity within the list's bounds |
+| `modifier.duplicate` | Two ad hoc modifiers share an `id`, or one reuses a catalog option's id | Give each ad hoc modifier its own id; list a repeated option once with its total quantity |
 
 ### Rules
 

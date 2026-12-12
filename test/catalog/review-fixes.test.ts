@@ -1,7 +1,7 @@
 /** Regressions from the v0 review: modifier id collisions, block on modifier lines, cached rule failures. */
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
-import { Catalog, Currency, Discount, InvalidInput, Match, Order, Pricing, Rules, SourceUnavailable, Tax, Taxes } from "../../src/index.js"
+import { Catalog, Charge, Currency, Discount, InvalidInput, Match, Order, Pricing, Rules, SourceUnavailable, Tax, Taxes } from "../../src/index.js"
 
 const policy = Layer.mergeAll(Pricing.layer({}), Taxes.layer([Tax.vat({ bps: 1500 })]))
 const burger: Catalog.Item = {
@@ -70,5 +70,24 @@ describe("explicit undefined", () => {
       } as unknown as Order.Input
       const p = yield* run(Order.price(input))
       expect(p.totals.payable).toBe(575n)
+    }))
+})
+
+describe("proportional order charges", () => {
+  const fee = Charge.amount({ id: "fee", amount: 1000n, basis: "exclusive", per: "order", tax: "proportional" })
+  it.effect("are rejected, not dropped, when their lines have no value to share them by", () =>
+    Effect.gen(function*() {
+      const e = yield* run(Order.price({ currency: Currency.SAR, lines: [{ id: "a", name: "Free", quantity: 1, unitPrice: 0n }], charges: [fee] })).pipe(Effect.flip)
+      expect((e as InvalidInput).issues.map((i) => i.code)).toEqual(["charge.proportionalNoBase"])
+    }))
+  it.effect("take the tax classes of their eligible lines only", () =>
+    Effect.gen(function*() {
+      // 100 at S 15% + 100 zero-rated; a 10% fee for line a only is all standard-rated: VAT 15.00 + 1.50
+      const p = yield* run(Order.price({ currency: Currency.SAR, lines: [
+        { id: "a", name: "A", quantity: 1, unitPrice: 10000n },
+        { id: "b", name: "B", quantity: 1, unitPrice: 10000n, tax: Tax.zero("VATEX-SA-35") }
+      ], charges: [Charge.percent({ id: "svc", bps: 1000, tax: "proportional", eligible: ["a"] })] }))
+      expect(p.totals.vat).toBe(1650n)
+      expect(p.documentCharges.map((c) => [c.tax.category, c.net])).toEqual([["S", 1000n]])
     }))
 })

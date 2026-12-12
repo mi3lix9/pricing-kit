@@ -255,6 +255,12 @@ export const compute = (input: Input, resolved: Resolved): Result.Result<Priced,
   if (calc.totals.prepaid > calc.totals.taxInclusive) {
     late.push(issue("prepaid.exceedsTotal", ["prepaid"], "Prepaid amount is more than the invoice total", "Prepay at most the tax-inclusive total"))
   }
+  for (const id of calc.unapportioned) {
+    const i = ruled.charges.findIndex((c) => c.id === id)
+    late.push(issue("charge.proportionalNoBase", i < 0 ? ["charges", id] : ["charges", i],
+      `Charge ${JSON.stringify(id)} is proportional to its lines' tax classes, but those lines have no value to share it by`,
+      "Give the charge an explicit tax class (tax: Tax.vat({ bps: 1500 }), ...), or leave it off this order"))
+  }
   if (late.length > 0) return Result.fail(new InvalidInput({ issues: late }))
   const cat = resolved.catalog
   const policy = {

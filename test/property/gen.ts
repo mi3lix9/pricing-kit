@@ -7,6 +7,16 @@ export const SEED = 20261212
 export const RUNS = 250
 export const taxes = { _tag: "provided", taxes: [Tax.vat({ bps: 1500 })] } as const
 
+/**
+ * A proportional order charge needs eligible line value to take its tax classes from; without it the
+ * order is rejected (`charge.proportionalNoBase`), so such carts are not valid generated orders.
+ */
+const apportionable = (input: Order.Input): boolean => {
+  const r = Engine.compute(input, { options: Pricing.defaults, taxes })
+  return r._tag === "Success" || !r.failure._tag.startsWith("InvalidInput") ||
+    !("issues" in r.failure) || !r.failure.issues.some((i) => i.code === "charge.proportionalNoBase")
+}
+
 export const price = (input: Order.Input): Order.Priced => {
   const r = Engine.compute(input, { options: Pricing.defaults, taxes })
   if (r._tag !== "Success") throw new Error(`generated order failed: ${JSON.stringify(r.failure, (_, v) => (typeof v === "bigint" ? `${v}n` : v))}`)
@@ -82,7 +92,7 @@ export const orderArb: fc.Arbitrary<Order.Input> = fc.shuffledSubarray(["A", "B"
     discounts: withIds(orderDiscount(ids), 2, "od"),
     charges: withIds(orderCharge(ids), 2, "oc")
   }).map((x) => ({ currency: Currency.SAR, lines: x.lines, discounts: x.discounts, charges: x.charges }))
-)
+).filter(apportionable)
 
 /** Plain orders for conditional properties: exclusive prices, standard 15% VAT, no adjustments. */
 export const plainArb = fc.array(fc.bigInt({ min: 1n, max: 100000n }), { minLength: 1, maxLength: 5 }).map((prices) => ({

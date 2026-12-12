@@ -99,7 +99,7 @@ describe("property tests", () => {
       }
       for (const l of p.lines) if (l.invoiceNet - l.orderDiscountNet < 0n) throw new Error("negative remainder")
     }
-    const zero = price({ ...o, lines: [...o.lines, { id: "Z0", quantity: 1, unitPrice: 0n, tax: Tax.vat({ bps: 1500 }) }], discounts: [Discount.amount({ id: "z", amount: 777n, basis: "exclusive", per: "order" })] })
+    const zero = price({ ...o, lines: [...o.lines, { id: "Z0", quantity: 1, unitPrice: 0n, tax: Tax.vat({ bps: 1500 }) }], discounts: [Discount.amount({ id: "z", amount: 777n, basis: "exclusive", per: "order" })], charges: [] })
     expect(zero.line("Z0").orderDiscountNet).toBe(0n)
   }))
 
