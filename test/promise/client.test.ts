@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Effect, Layer } from "effect"
+import { DateTime, Effect, Layer } from "effect"
 import { Currency, InvalidInput, Order, Preset, TaxesNotConfigured } from "../../src/index.js"
 import { PricingClient } from "../../src/promise.js"
 
@@ -18,8 +18,9 @@ const counted = () => {
 describe("pricing-kit/promise", () => {
   it("prices like Order.price", async () => {
     await using pricing = PricingClient.make({ layer: Preset.Ksa })
-    const viaClient = await pricing.price(input)
-    const viaEffect = await Effect.runPromise(Order.price(input).pipe(Effect.provide(Preset.Ksa)))
+    const at = { ...input, at: DateTime.makeUnsafe("2027-01-03T10:00:00Z") } // pricedAt comes from the clock otherwise
+    const viaClient = await pricing.price(at)
+    const viaEffect = await Effect.runPromise(Order.price(at).pipe(Effect.provide(Preset.Ksa)))
     expect(viaClient).toEqual(viaEffect)
     expect(typeof viaClient.totals.payable).toBe("bigint")
   })

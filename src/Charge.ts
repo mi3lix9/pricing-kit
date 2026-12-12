@@ -15,6 +15,7 @@
  */
 import { Schema } from "effect"
 import { Basis, Per } from "./Discount.js"
+import * as Rule from "./Rule.js"
 import { Tax } from "./Tax.js"
 
 export const Of = Schema.Literals(["afterDiscounts", "beforeDiscounts", "afterItemCharges", "afterCharges"])
@@ -27,7 +28,10 @@ const common = {
   /** Order charges only. */
   tax: Schema.optionalKey(Schema.Union([Tax, Schema.Literal("proportional")])),
   minNet: Schema.optionalKey(Schema.BigIntFromString),
-  maxNet: Schema.optionalKey(Schema.BigIntFromString)
+  maxNet: Schema.optionalKey(Schema.BigIntFromString),
+  /** Set by the constructors: tells a discount from a charge in a `Rules` list. */
+  kind: Schema.optionalKey(Schema.Literal("charge")),
+  ...Rule.fields
 }
 
 export const Percent = Schema.Struct({
@@ -54,17 +58,18 @@ type Extras = {
   readonly tax?: Tax | "proportional"
   readonly minNet?: bigint
   readonly maxNet?: bigint
-}
+} & Rule.Extras
 
 export const percent = (input: { readonly id: string; readonly bps: number; readonly of?: Of } & Extras): Percent => ({
   _tag: "Percent",
+  kind: "charge",
   ...input
 })
 
 /** Fixed amount in minor units. `per` defaults to `"line"` on a line and `"order"` on the order. */
 export const amount = (
   input: { readonly id: string; readonly amount: bigint; readonly basis: Basis; readonly per?: Per } & Extras
-): Amount => ({ _tag: "Amount", per: "line", ...input })
+): Amount => ({ _tag: "Amount", kind: "charge", per: "line", ...input })
 
 /** A fixed amount per unit. */
 export const perUnit = (input: { readonly id: string; readonly amount: bigint; readonly basis: Basis } & Extras): Amount =>

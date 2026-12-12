@@ -9,6 +9,7 @@ import * as Engine from "../Engine.js"
 import { InvalidInput, issue } from "../Errors.js"
 import { resolveCatalog } from "../internal/CatalogResolve.js"
 import * as Pricing from "../Pricing.js"
+import * as Rules from "../Rules.js"
 import * as Taxes from "../Taxes.js"
 import { Input } from "./Model.js"
 
@@ -32,6 +33,7 @@ const checkShape = (input: Input) =>
 export const price = Effect.fn("Order.price")(function*(input: Input) {
   const options = yield* Pricing.Service
   const checked = yield* checkShape(input)
+  const state = yield* Rules.Service
   const at = checked.at ?? (yield* DateTime.now)
   const who = {
     ...(checked.merchant === undefined ? {} : { merchant: checked.merchant }),
@@ -40,13 +42,21 @@ export const price = Effect.fn("Order.price")(function*(input: Input) {
     at
   }
   const ids = [...new Set(checked.lines.flatMap((l) => (l.item === undefined ? [] : [l.item.id])))]
-  const [taxes, items] = yield* Effect.all(
-    [Taxes.resolve(who), Catalog.load({ ...who, ids, currency: checked.currency })],
+  const loadRules = state._tag === "none" ? Effect.succeed([])
+    : state._tag === "provided" ? Effect.succeed(state.rules)
+    : state.load({ merchant: checked.merchant, channel: checked.channel, customer: checked.customer, at })
+  const [taxes, items, rules] = yield* Effect.all(
+    [Taxes.resolve(who), Catalog.load({ ...who, ids, currency: checked.currency }), loadRules],
     { concurrency: "unbounded" }
   )
   const resolved = yield* Effect.fromResult(resolveCatalog(checked, items, options))
   const cat = resolved.catalog
   // Orders that touched no catalog fact stay byte-identical to the pure engine's result.
   const used = cat.provided || Object.keys(cat.lines).length > 0
-  return yield* Effect.fromResult(Engine.compute(resolved.input, { options, taxes, ...(used ? { catalog: cat } : {}) }))
+  return yield* Effect.fromResult(Engine.compute(resolved.input, {
+    options,
+    taxes,
+    rules: { rules, pricedAt: at, source: state._tag === "none" ? "none" : "provided" },
+    ...(used ? { catalog: cat } : {})
+  }))
 })

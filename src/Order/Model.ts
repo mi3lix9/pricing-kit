@@ -8,6 +8,7 @@ import { Charge } from "../Charge.js"
 import { Currency } from "../Currency.js"
 import { Discount } from "../Discount.js"
 import { Options } from "../Pricing.js"
+import { Ref } from "../RuleRef.js"
 import { Tax } from "../Tax.js"
 import { Unit } from "../Unit.js"
 
@@ -64,7 +65,11 @@ export const Line = Schema.Struct({
     unitPrice: Minor,
     reason: Schema.optionalKey(Schema.String),
     by: Schema.optionalKey(Schema.String)
-  }))
+  })),
+  /** Manual rules staff applied to this line (a rule value or its id). They still honour `valid`, `hours` and `conditions`. */
+  apply: Schema.optionalKey(Schema.Array(Ref)),
+  /** Rules that must not touch this line. Wins over `apply` and automatic matches. */
+  block: Schema.optionalKey(Schema.Array(Ref))
 })
 export type Line = typeof Line.Type
 
@@ -82,6 +87,10 @@ export const Input = Schema.Struct({
   /** `"preview"` allows an empty cart; `"checkout"` (default) does not. */
   mode: Schema.optionalKey(Schema.Literals(["checkout", "preview"])),
   lines: Schema.Array(Line),
+  /** Codes the customer entered; they trigger `{ code }` rules, case-insensitively. */
+  codes: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Manual rules staff applied to the order; each uses its own `on`. */
+  apply: Schema.optionalKey(Schema.Array(Ref)),
   /** Order discounts: document-level allowances allocated over eligible lines. */
   discounts: Schema.optionalKey(Schema.Array(Discount)),
   charges: Schema.optionalKey(Schema.Array(Charge)),
@@ -188,10 +197,30 @@ export type Totals = typeof Totals.Type
 
 export const Quote = Schema.Struct({ quotedPayable: Minor, difference: Minor, canCapture: Schema.Boolean })
 
+export const Reason = Schema.Literals([
+  "notStarted", "ended", "outsideHours", "minNotMet", "groupNotMet", "channelNotMet",
+  "codeNotEntered", "blocked", "manualNotApplied", "lostToCombination", "ineffective"
+])
+export type Reason = typeof Reason.Type
+
+/** A rule that matched but did not (fully) apply, and why. `lines` are the lines concerned. */
+export const Explained = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["discount", "charge"]),
+  reason: Reason,
+  lines: Schema.Array(Schema.String)
+})
+export type Explained = typeof Explained.Type
+
+/** Manual rules that match a line now: an offer, not an application. */
+export const Available = Schema.Struct({ lineId: Schema.String, rules: Schema.Array(Schema.String) })
+export type Available = typeof Available.Type
+
 export const Policy = Schema.Struct({
   options: Options,
   source: Schema.Struct({
     taxes: Schema.Literals(["provided", "none"]),
+    rules: Schema.Literals(["provided", "none"]),
     /** Present when a catalog was provided: the versions of the items used. */
     catalog: Schema.optionalKey(Schema.Struct({ provided: Schema.Boolean, versions: Schema.Record(Schema.String, Schema.String) }))
   })
@@ -208,6 +237,10 @@ export class Priced extends Schema.Class<Priced>("@pricing-kit/Order/Priced")({
   adjustments: Schema.Array(Applied),
   totals: Totals,
   quote: Schema.optionalKey(Quote),
+  /** The instant rules were checked at: `input.at`, else the Clock. Absent only when `Engine.compute` is called without one. */
+  pricedAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
+  available: Schema.Array(Available),
+  explain: Schema.Array(Explained),
   policy: Policy,
   /** Content fingerprint of everything above: same input and policy, same hash. */
   hash: Schema.String

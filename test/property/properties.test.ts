@@ -170,7 +170,9 @@ describe("property tests", () => {
     const layer = Layer.mergeAll(Pricing.layer({}), Taxes.layer([Tax.vat({ bps: 1500 })]))
     prop(orderArb, (o) => {
       const viaEffect = Effect.runSync(Order.price(o).pipe(Effect.provide(layer)))
-      expect(viaEffect).toEqual(price(o))
+      const { pricedAt, ...rest } = viaEffect // the shell records the Clock's instant; the pure engine has none
+      expect(pricedAt).toBeDefined()
+      expect({ ...rest }).toEqual({ ...price(o) })
     })
   })
 
