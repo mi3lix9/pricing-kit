@@ -105,6 +105,11 @@ const validate = (input: Input): Array<Issue> => {
       if (!Number.isSafeInteger(l.per.quantity)) out.push(issue("count.notInteger", [...p, "per", "quantity"], "Price base is not an integer", "Use whole units, e.g. 100"))
       else if (l.per.quantity <= 0) out.push(issue("per.notPositive", [...p, "per", "quantity"], "Price base must be above 0", "Use 1 or more"))
     }
+    for (const [u, up] of [[l.unit, [...p, "unit"]], [l.per?.unit, [...p, "per", "unit"]]] as const) {
+      if (u !== undefined && (!Number.isSafeInteger(u.factor) || u.factor <= 0 || !Number.isInteger(u.precision) || u.precision < 0 || u.precision > 9)) {
+        out.push(issue("unit.invalid", up, `Unit ${u.code} needs an integer factor above 0 and a precision of 0 to 9`, "Build units with Unit.make({ code, dimension, precision, factor })"))
+      }
+    }
     if (l.tax !== undefined) checkTax(l.tax, [...p, "tax"], out)
     checkAdjustments(l.discounts ?? [], "discount", [...p, "discounts"], false, ids, out)
     checkAdjustments(l.charges ?? [], "charge", [...p, "charges"], false, ids, out)
@@ -118,6 +123,10 @@ const validate = (input: Input): Array<Issue> => {
     out.push(issue("rounding.unapproved", ["payableRounding"], "A nonzero payable rounding needs explicit approval", "Set approved: true once tax and accounting approve it"))
   }
   if (input.cashRounding !== undefined && input.cashRounding.increment <= 0n) out.push(issue("rounding.increment", ["cashRounding", "increment"], "Cash rounding increment must be above 0", "Use e.g. 5n for 0.05"))
+  const tip = input.tip
+  if (tip !== undefined && ("amount" in tip ? tip.amount < 0n : !Number.isSafeInteger(tip.bps) || tip.bps < 0)) {
+    out.push(issue("tip.invalid", ["tip"], "A tip is a bigint amount of 0 or more, or a basis-point rate of 0 or more", "Use { amount: 500n } or { bps: 1000, of: \"afterTax\" }"))
+  }
   return out
 }
 

@@ -94,6 +94,13 @@ describe("invalid-input fixtures", () => {
     expect(Effect.runSync(Currency.fromCode("USD")).exponent).toBe(2)
   })
 
+  it("a custom unit with factor 0 or a negative tip is an issue, never a thrown RangeError", () => {
+    const broken = { code: "BX", dimension: "count", precision: 0, factor: 0 }
+    expect(codes(order({ lines: [line({ unit: broken })] }))).toContain("unit.invalid")
+    expect(codes(order({ tip: { amount: -1n } }))).toContain("tip.invalid")
+    expect(codes(order({ tip: { bps: 1.5, of: "afterTax" } }))).toContain("tip.invalid")
+  })
+
   it("reports every issue at once, with path, message and fix", () => {
     const r = Engine.compute(order({ lines: [line({ quantity: 0, unitPrice: -1n })] }), { options: Pricing.defaults, taxes })
     if (r._tag !== "Failure") throw new Error("expected failure")
